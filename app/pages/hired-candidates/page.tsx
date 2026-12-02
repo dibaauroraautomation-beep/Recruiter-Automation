@@ -125,9 +125,10 @@ const COLUMNS: { key: string; label: string; width: string }[] = [
   { key: "formtitle", label: "Job Title", width: "11%" },
   { key: "fullname", label: "Full Name", width: "11%" },
   { key: "attachments", label: "Attachments", width: "9%" },
+  { key: "cvlink", label: "CV Link", width: "8%" },
   { key: "location", label: "Location", width: "12%" },
   { key: "totalscore", label: "Total Score", width: "9%" },
-  { key: "summarycomment", label: "Overview", width: "48%" },
+  { key: "summarycomment", label: "Overview", width: "40%" },
 ];
 
 function resolveKey(rawHeaders: string[], key: string): string | null {
@@ -374,142 +375,69 @@ function ValueOrNotAvailable({ text }: { text: string }) {
   return <>{text}</>;
 }
 
-// Metallic gradient per file type (light edge -> deep body -> light edge).
-function attachmentTone(ext: string): string {
-  switch (ext.toLowerCase().replace(/^\./, "")) {
-    case "doc":
-    case "docx":
-      return "from-sky-300 via-blue-600 to-blue-800";
-    case "ppt":
-    case "pptx":
-      return "from-amber-300 via-orange-600 to-orange-800";
-    case "pdf":
-      return "from-rose-300 via-red-600 to-red-800";
-    case "txt":
-      return "from-slate-300 via-slate-500 to-slate-700";
-    case "mp4":
-    case "mov":
-      return "from-fuchsia-300 via-purple-600 to-purple-800";
-    case "xls":
-    case "xlsx":
-    case "csv":
-      return "from-emerald-300 via-green-600 to-green-800";
-    default:
-      return "from-teal-300 via-teal-600 to-teal-800";
-  }
-}
-
-// Clickable attachment chip: opens a small fly-out menu that shows a loading
-// state first, then the file details.
-function AttachmentChip({
-  ext,
-  tone,
+// Attachments cell: pick files from the computer and list them with a remove button.
+// Files are only kept in the page's state (nothing is saved or sent anywhere).
+function AttachmentUpload({
+  files,
+  onAdd,
+  onRemove,
   candidateName,
-  cvLink,
 }: {
-  ext: string;
-  tone: string;
+  files: File[];
+  onAdd: (files: File[]) => void;
+  onRemove: (index: number) => void;
   candidateName: string;
-  cvLink: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-
-  const close = useCallback(() => setOpen(false), []);
-
-  useEffect(() => {
-    if (!open) return;
-    setLoading(true);
-    const timer = setTimeout(() => setLoading(false), 900);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (btnRef.current?.contains(t)) return;
-      if ((t as HTMLElement).closest?.("[data-attachment-menu]")) return;
-      close();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [open, close]);
-
-  const toggle = () => {
-    if (!open && btnRef.current) {
-      const r = btnRef.current.getBoundingClientRect();
-      const width = 224;
-      setPos({
-        top: r.bottom + 6,
-        left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
-      });
-    }
-    setOpen((v) => !v);
-  };
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <>
+    <div className="flex flex-col items-start gap-1.5">
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          if (picked.length) onAdd(picked);
+          e.target.value = ""; // lets the same file be picked again
+        }}
+      />
       <button
-        ref={btnRef}
         type="button"
-        onClick={toggle}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className={`cursor-pointer rounded-md bg-gradient-to-br px-2 py-0.5 text-[11px] font-semibold uppercase text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_1px_2px_rgba(15,23,42,0.35)] ring-1 ring-inset ring-white/20 transition hover:brightness-110 ${tone}`}
+        onClick={() => inputRef.current?.click()}
+        aria-label={`Upload files for ${candidateName}`}
+        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
       >
-        {ext}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+          strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <path d="m17 8-5-5-5 5" />
+          <path d="M12 3v12" />
+        </svg>
+        Upload file
       </button>
-      {open && (
-        <div
-          data-attachment-menu
-          role="menu"
-          style={{ position: "fixed", top: pos.top, left: pos.left, width: 224 }}
-          className="z-50 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-xl"
-        >
-          {loading ? (
-            <div className="flex items-center gap-2 py-2 text-slate-500" role="status">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-teal-600" />
-              Loading {ext.toUpperCase()} file…
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="font-semibold text-slate-800">{ext.toUpperCase()} attachment</p>
-              <dl className="space-y-1">
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-400">Candidate</dt>
-                  <dd className="truncate font-medium">{candidateName}</dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-400">File type</dt>
-                  <dd className="font-medium uppercase">{ext}</dd>
-                </div>
-              </dl>
-              {cvLink ? (
-                <a
-                  href={cvLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  role="menuitem"
-                  className="block rounded-md bg-slate-800 px-2 py-1.5 text-center font-medium text-white hover:bg-slate-700"
-                >
-                  Open CV
-                </a>
-              ) : (
-                <p className="italic text-slate-400">No file link available.</p>
-              )}
-            </div>
-          )}
-        </div>
+      {files.length > 0 && (
+        <ul className="w-full space-y-1">
+          {files.map((f, i) => (
+            <li
+              key={`${f.name}-${f.size}-${i}`}
+              className="flex items-center justify-between gap-2 rounded-md bg-slate-100 px-2 py-1 text-[11px] text-slate-700"
+            >
+              <span className="truncate" title={f.name}>{f.name}</span>
+              <button
+                type="button"
+                onClick={() => onRemove(i)}
+                aria-label={`Remove ${f.name}`}
+                className="shrink-0 text-slate-400 hover:text-rose-600"
+              >
+                ✕
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-    </>
+    </div>
   );
 }
 
@@ -610,6 +538,9 @@ export default function InterviewEvaluationPage() {
 
   /* ---------------- fetched candidate data ---------------- */
   const [datas, setDatas] = useState<TableData | null>(null);
+
+  /* ---------------- files picked in the Attachments column (kept in memory only) ---------------- */
+  const [uploadedFiles, setUploadedFiles] = useState<Record<string, File[]>>({});
 
   /* ---------------- persisted evaluations (Supabase) ---------------- */
   const { rows: evals, loading: evalsLoading, saveEvaluation } = useEvaluations();
@@ -1167,32 +1098,26 @@ export default function InterviewEvaluationPage() {
                             case "phoneno":
                               cellContent = candidate.phone || NOT_AVAILABLE;
                               break;
-                            case "attachments": {
-                              // Shows exactly what the n8n table's Attchments column holds.
-                              const att = candidate.attachment;
-                              cellContent = /^https?:\/\//i.test(att) ? (
-                                <a href={att} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline text-xs">
-                                  View attachment
-                                </a>
-                              ) : att ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {att
-                                    .split(",")
-                                    .map((t) => t.trim())
-                                    .filter(Boolean)
-                                    .map((t, i) => (
-                                      <AttachmentChip
-                                        key={`${t}-${i}`}
-                                        ext={t}
-                                        tone={attachmentTone(t)}
-                                        candidateName={candidate.name}
-                                        cvLink={candidate.cvLink}
-                                      />
-                                    ))}
-                                </div>
-                              ) : (NOT_AVAILABLE);
+                            case "attachments":
+                              cellContent = (
+                                <AttachmentUpload
+                                  files={uploadedFiles[candidate.id] ?? []}
+                                  candidateName={candidate.name}
+                                  onAdd={(added) =>
+                                    setUploadedFiles((prev) => ({
+                                      ...prev,
+                                      [candidate.id]: [...(prev[candidate.id] ?? []), ...added],
+                                    }))
+                                  }
+                                  onRemove={(idx) =>
+                                    setUploadedFiles((prev) => ({
+                                      ...prev,
+                                      [candidate.id]: (prev[candidate.id] ?? []).filter((_, n) => n !== idx),
+                                    }))
+                                  }
+                                />
+                              );
                               break;
-                            }
                             case "cvlink":
                               cellContent = candidate.cvLink ? (
                                 <a href={candidate.cvLink} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline text-xs">

@@ -21,7 +21,7 @@ const SHARED = ["setting"];
 // Hiring-flow pages: on any of these pages, the menu shows only this group
 export const HIRING_MENU = [
   "job-requisitions",
-  "post-approval",
+  "requisitions-approval",
   "cv-bank-and-ranking",
   "shortlisted-candidates",
   "interview-and-selection",
@@ -40,8 +40,8 @@ export const PAGE_CONFIG: Record<string, PageConfig> = {
       "Creating, optimizing, and distributing open roles across multiple external job boards, career pages, and internal networks.",
     menu: HIRING_MENU,
   },
-  "post-approval": {
-    title: "Post Approval",
+  "requisitions-approval": {
+    title: "Requisitions Approval",
     description:
       "The job vacancy will be posted to the careers page immediately once the hiring manager approves it.",
     menu: HIRING_MENU,
@@ -82,7 +82,7 @@ export const PAGE_CONFIG: Record<string, PageConfig> = {
 // Sidebar menu: every possible item, in display order.
 export const MENU_ITEMS: { name: string; key: string }[] = [
   { name: "Job Requisitions", key: "job-requisitions" },
-  { name: "Post Approval", key: "post-approval" },
+  { name: "Requisitions Approval", key: "requisitions-approval" },
   { name: "CV Bank and Ranking", key: "cv-bank-and-ranking" },
   { name: "Shortlisted Candidates", key: "shortlisted-candidates" },
   { name: "Interview & Selection", key: "interview-and-selection" },

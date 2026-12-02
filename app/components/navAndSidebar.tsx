@@ -26,7 +26,7 @@ interface pageInfoProps {
 
 const ICONS: Record<string, ReactNode> = {
   "job-requisitions": <PiSuitcaseSimpleFill className="w-4 h-4" />,
-  "post-approval": <PiCheckCircleFill className="w-4 h-4" />,
+  "requisitions-approval": <PiCheckCircleFill className="w-4 h-4" />,
   "cv-bank-and-ranking": <PiRankingLight className="w-4 h-4" />,
   "shortlisted-candidates": <FaUserCheck className="w-3.5 h-3.5" />,
   "interview-and-selection": <FaClipboardCheck className="w-3.5 h-3.5" />,

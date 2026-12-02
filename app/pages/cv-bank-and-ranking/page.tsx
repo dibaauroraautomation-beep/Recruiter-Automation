@@ -33,8 +33,8 @@ const COLUMNS: { key: string; label: string; width: string; hidden?: boolean }[]
   { key: "atsscore", label: "Candidate Match", width: "7%" },
   { key: "musthaverequirements", label: "Must Have Requirements", width: "9%" },
   { key: "aiconfidencelevel", label: "Assesment Confidence", width: "9%" },
-    { key: "strengths", label: "Strengths", width: "12%" },
-  { key: "gaprisk", label: "Potential Gap and Risk", width: "13%" },
+    { key: "strengths", label: "Strengths", width: "10%" },
+  { key: "gaprisk", label: "Potential Gap and Risk", width: "10%" },
   { key: "summarycomment", label: "Summary", width: "12%" },
   // { key: "salary", label: "Expected Salary", width: "13%" },
   // { key: "noticeperiod", label: "Notice Period", width: "4%" },
@@ -856,9 +856,11 @@ export default function CandidateScoring() {
                 {/* bulk toolbar: select several candidates (or all) and reject them together */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5">
           <p className="text-xs text-slate-500">
-            {selectedVisible.length > 0
-              ? `${selectedVisible.length} ${t("selected")}`
-              : t("Select candidates to reject several at once")}
+            {allSelected
+              ? t("All selected")
+              : selectedVisible.length > 0
+                ? `${selectedVisible.length} ${t("selected")}`
+                : t("Select candidates to reject several at once")}
           </p>
           <div className="flex items-center gap-2">
             {selectedVisible.length > 0 && (
@@ -892,29 +894,16 @@ export default function CandidateScoring() {
           {/* table-fixed + colgroup: this is what makes truncate actually work */}
           <table className="w-full text-left border-collapse table-fixed min-w-[1800px]">
             <colgroup>
-                          <col style={{ width: "3%" }} /> {/* Select */}
               {columns.map((col) => (
                 <col key={col.key} style={{ width: col.width }} />
               ))}
+              <col style={{ width: "3%" }} /> {/* Select */}
               <col style={{ width: "7%" }} /> {/* Action */}
-              <col style={{ width: "7%" }} /> {/* Rejection Notification */}
+              <col style={{ width: "12%" }} /> {/* Rejection Notification */}
             </colgroup>
 
             <thead>
               <tr className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <th className="sticky top-0 z-[1] bg-slate-50 py-3.5 px-3 shadow-[0_1px_0_0_#e2e8f0]">
-                  <input
-                    type="checkbox"
-                    ref={(el) => {
-                      if (el) el.indeterminate = someSelected;
-                    }}
-                    checked={allSelected}
-                    onChange={toggleSelectAll}
-                    disabled={selectableRows.length === 0 || bulkSending}
-                    aria-label={t("Select all")}
-                    className="h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                  />
-                </th>
                 {columns.map((col) => (
                   <th
                     key={col.key}
@@ -929,6 +918,19 @@ export default function CandidateScoring() {
                     {t(col.label)}
                   </th>
                 ))}
+                <th className="sticky top-0 z-[1] bg-slate-50 py-3.5 px-3 shadow-[0_1px_0_0_#e2e8f0]">
+                  <input
+                    type="checkbox"
+                    ref={(el) => {
+                      if (el) el.indeterminate = someSelected;
+                    }}
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    disabled={selectableRows.length === 0 || bulkSending}
+                    aria-label={t("Select all")}
+                    className="h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+                  />
+                </th>
                 <th className="sticky top-0 z-[1] bg-slate-50 py-3.5 px-5 whitespace-nowrap shadow-[0_1px_0_0_#e2e8f0]">
                   {t("Action")}
                 </th>
@@ -961,17 +963,6 @@ export default function CandidateScoring() {
 
                 return (
                   <tr key={i} className="group transition-colors hover:bg-slate-50/60">
-                    {/* COLUMN: SELECT (checkbox for bulk rejection) */}
-                    <td className="py-4 px-3 align-top">
-                      <input
-                        type="checkbox"
-                        checked={selectedRows.has(i)}
-                        onChange={() => toggleRowSelected(i)}
-                        disabled={isRejected || isRejecting || bulkSending}
-                        aria-label={t("Select candidate")}
-                        className="h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                      />
-                    </td>
                     {columns.map((col) => {
                       const value = String(datas?.[col.resolved!]?.[i] ?? "");
                       const empty = isBlank(value);
@@ -1079,6 +1070,17 @@ export default function CandidateScoring() {
                       );
                     })}
 
+                    {/* COLUMN: SELECT (checkbox for bulk rejection) */}
+                    <td className="py-4 px-3 align-top">
+                      <input
+                        type="checkbox"
+                        checked={selectedRows.has(i)}
+                        onChange={() => toggleRowSelected(i)}
+                        disabled={isRejected || isRejecting || bulkSending}
+                        aria-label={t("Select candidate")}
+                        className="h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+                      />
+                    </td>
                     {/* COLUMN: ACTION (status badge) */}
                     <td className="py-4 px-5 align-top">
                       {isRejected ? (
@@ -1107,12 +1109,12 @@ export default function CandidateScoring() {
                         }
                       >
                         {isRejected
-                          ? t("Rejected")
+                          ? t("Rejection Email Sent")
                           : isRejecting
                             ? t("Sending...")
                             : isFailed
                               ? t("Retry")
-                              : t("Reject")}
+                              : t("Send Rejection Email")}
                       </button>
                     </td>
                   </tr>

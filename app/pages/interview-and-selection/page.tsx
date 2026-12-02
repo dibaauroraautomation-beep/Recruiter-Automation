@@ -615,17 +615,6 @@ export default function InterviewEvaluationPage() {
     [allStatuses]
   );
 
-  /* ---------------- status dropdown auto-close after 10s ---------------- */
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (!statusOpenFor) return;
-    closeTimer.current = setTimeout(() => setStatusOpenFor(null), 10000);
-    return () => {
-      if (closeTimer.current) clearTimeout(closeTimer.current);
-    };
-  }, [statusOpenFor]);
-
   /* ---------------- score modal ---------------- */
   function openScoreModal(candidate: Candidate) {
     setScoreFor(candidate);
@@ -1135,7 +1124,23 @@ export default function InterviewEvaluationPage() {
                               "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold",
                               sentMails[candidate.id]
                                 ? "bg-slate-200 text-slate-600 cursor-default"
-                                : "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60",
+                                : [
+                                    // same colours as the Final Status pill in this row
+                                    chosen === "pending"
+                                      ? "bg-slate-100 text-slate-500 ring-1 ring-slate-300 hover:bg-slate-200"
+                                      : chosen === "selected"
+                                        ? "bg-sky-500 text-white hover:bg-sky-600"
+                                        : chosen === "not_selected"
+                                          ? "bg-rose-100 text-rose-600 ring-1 ring-rose-300 hover:bg-rose-200"
+                                          : chosen === "hired"
+                                            ? "bg-violet-600 text-white hover:bg-violet-700"
+                                            : recommendation.verdict === "Do Not Hire"
+                                              ? "bg-rose-100 text-rose-600 ring-1 ring-rose-300 hover:bg-rose-200"
+                                              : recommendation.verdict === "Hire"
+                                                ? "bg-emerald-100 text-emerald-700 ring-1 ring-emerald-300 hover:bg-emerald-200"
+                                                : "bg-slate-100 text-slate-500 ring-1 ring-slate-300 hover:bg-slate-200",
+                                    "disabled:opacity-60",
+                                  ].join(" "),
                             ].join(" ")}
                           >
                             <MailIcon />
@@ -1143,7 +1148,17 @@ export default function InterviewEvaluationPage() {
                               ? "Confirmation Sent"
                               : sendingMail === candidate.id
                                 ? "Sending…"
-                                : "Send Confirmation Mail"}
+                                : chosen === "selected"
+                                  ? "Send Selection Mail"
+                                  : chosen === "not_selected" || chosen === "pending"
+                                    ? "Send Rejection Mail"
+                                    : chosen === "hired"
+                                      ? "Send Offer Mail"
+                                      : !chosen && recommendation.verdict === "Do Not Hire"
+                                        ? "Send Rejection Mail"
+                                        : !chosen && recommendation.verdict === "Hire"
+                                          ? "Send Selection Mail"
+                                          : "Send Rejection Mail"}
                           </button>
                         </td>
                       </tr>

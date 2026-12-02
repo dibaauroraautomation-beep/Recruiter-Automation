@@ -83,10 +83,11 @@ type PlatformSelectProps = {
   selected: string[];
   onChange: (ids: string[]) => void;
   disabled: boolean;
+  invalid?: boolean;
   t: (key: string) => string;
 };
 
-function PlatformSelect({ selected, onChange, disabled, t }: PlatformSelectProps) {
+function PlatformSelect({ selected, onChange, disabled, invalid = false, t }: PlatformSelectProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -148,6 +149,8 @@ function PlatformSelect({ selected, onChange, disabled, t }: PlatformSelectProps
         className={`flex w-full items-center justify-between gap-2 rounded-full border px-3 py-1.5 transition disabled:cursor-not-allowed disabled:opacity-60 ${
           open
             ? "border-indigo-300 bg-indigo-50/60"
+            : invalid
+            ? "border-red-300 bg-red-50/50 hover:bg-red-50"
             : "border-slate-200 bg-slate-50/60 hover:bg-slate-50"
         }`}
       >
@@ -215,7 +218,7 @@ function PlatformSelect({ selected, onChange, disabled, t }: PlatformSelectProps
 
 // ===== SINGLE ROW COMPONENT =====
 // All per-row column logic lives here, isolated from the table/map logic below.
-type PostApprovalRowProps = {
+type RequisitionsApprovalRowProps = {
   index: number;
   jobTitle: string;
   postContent: string; // the saved content (edited version if the user saved one)
@@ -237,7 +240,7 @@ type PostApprovalRowProps = {
   t: (key: string) => string;
 };
 
-function PostApprovalRow(props: PostApprovalRowProps) {
+function RequisitionsApprovalRow(props: RequisitionsApprovalRowProps) {
   const {
     index,
     jobTitle,
@@ -271,14 +274,22 @@ function PostApprovalRow(props: PostApprovalRowProps) {
   const isDirty =
     isEditing && draft.trim() !== "" && draft.trim() !== (isEmpty ? "" : postContent.trim());
 
-  const approveDisabled = !hasDate || !hasPlatform || isSending || isEditing;
-  const approveHint = isEditing
-    ? t("Save or cancel your edit first")
-    : !hasDate
-    ? t("Select a post date first")
-    : !hasPlatform
-    ? t("Select at least one platform first")
-    : undefined;
+  // Required-field feedback only appears after Approve is pressed with something missing,
+  // and clears by itself as soon as the field is filled in
+  const [triedApprove, setTriedApprove] = useState(false);
+  const showDateError = triedApprove && !isApproved && !hasDate;
+  const showPlatformError = triedApprove && !isApproved && !hasPlatform;
+
+  const approveDisabled = isSending || isEditing;
+  const approveHint = isEditing ? t("Save or cancel your edit first") : undefined;
+
+  const handleApproveClick = () => {
+    if (!hasDate || !hasPlatform) {
+      setTriedApprove(true);
+      return;
+    }
+    onApprove(index);
+  };
 
   return (
     <tr className="group transition-colors hover:bg-slate-50/60">
@@ -392,9 +403,15 @@ function PostApprovalRow(props: PostApprovalRowProps) {
             value={selectedDate}
             onChange={(e) => onDateChange(index, e.target.value)}
             disabled={isApproved}
-            className="pl-7 pr-2 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg disabled:bg-slate-50 disabled:text-slate-400 w-full"
+            aria-invalid={showDateError}
+            className={`pl-7 pr-2 py-1.5 text-xs font-medium text-slate-700 border rounded-lg disabled:bg-slate-50 disabled:text-slate-400 w-full ${
+              showDateError ? "border-red-300 bg-red-50/50 focus:outline-red-300" : "border-slate-200"
+            }`}
           />
         </div>
+        {showDateError && (
+          <p className="mt-1 text-[11px] font-medium text-red-500">{t("Required: select a date")}</p>
+        )}
       </td>
 
       {/* COLUMN: PLATFORM */}
@@ -403,8 +420,12 @@ function PostApprovalRow(props: PostApprovalRowProps) {
           selected={selectedPlatforms}
           onChange={(ids) => onPlatformsChange(index, ids)}
           disabled={isApproved}
+          invalid={showPlatformError}
           t={t}
         />
+        {showPlatformError && (
+          <p className="mt-1 text-[11px] font-medium text-red-500">{t("Required: select a platform")}</p>
+        )}
       </td>
 
       {/* COLUMN: USER APPROVAL */}
@@ -412,7 +433,7 @@ function PostApprovalRow(props: PostApprovalRowProps) {
         {!isApproved && (
           <button
             type="button"
-            onClick={() => onApprove(index)}
+            onClick={handleApproveClick}
             disabled={approveDisabled}
             title={approveHint}
             className="px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-emerald-500 to-teal-500 rounded-lg hover:from-emerald-600 hover:to-teal-600 transition shadow-sm shadow-emerald-200 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:from-emerald-500 disabled:hover:to-teal-500"
@@ -445,7 +466,7 @@ function PostApprovalRow(props: PostApprovalRowProps) {
 }
 
 // ===== MAIN PAGE COMPONENT =====
-export default function PostApproval() {
+export default function RequisitionsApproval() {
   const { user } = useUser();
   const { t } = useLanguage();
   const [datas, setDatas] = useState<TableData | null>(null);
@@ -608,7 +629,7 @@ export default function PostApproval() {
       ]}
     >
       <TableComponent
-        title="Post Approval"
+        title="Requisitions Approval"
         // only the columns this page's table reads from the data
         filterColumns={[
           { label: "Job Title", aliases: KEY_ALIASES.jobtitle },
@@ -639,8 +660,12 @@ export default function PostApproval() {
                 {t("Job Title")}
               </th>
               <th className="py-3.5 px-5">{t("Post Description")}</th>
-              <th className="py-3.5 px-5">{t("Post Date")}</th>
-              <th className="py-3.5 px-5">{t("Platform")}</th>
+              <th className="py-3.5 px-5">
+                {t("Post Date")} <span className="text-red-500" title={t("Required")}>*</span>
+              </th>
+              <th className="py-3.5 px-5">
+                {t("Platform")} <span className="text-red-500" title={t("Required")}>*</span>
+              </th>
               <th className="py-3.5 px-5">{t("User Approval")}</th>
               <th className="py-3.5 px-5 rounded-tr-xl">{t("Status")}</th>
             </tr>
@@ -659,7 +684,7 @@ export default function PostApproval() {
             )}
 
             {rowIndexes.map((i) => (
-              <PostApprovalRow
+              <RequisitionsApprovalRow
                 key={i}
                 index={i}
                 jobTitle={jobTitles[i] ?? ""}

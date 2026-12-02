@@ -20,8 +20,8 @@ export default function about() {
         </Link>
       </div>
       <div className="mt-6">
-        <Link href="/pages/post-approval" className="text-blue-400 hover:underline text-sm sm:text-base">
-          post-approval
+        <Link href="/pages/requisitions-approval" className="text-blue-400 hover:underline text-sm sm:text-base">
+          requisitions-approval
         </Link>
       </div>
       <div className="mt-6">

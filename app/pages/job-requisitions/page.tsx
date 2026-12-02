@@ -208,6 +208,11 @@ export default function JobPublish() {
     }
   };
 
+  // Clear is only useful once something differs from the blank form (dropdown defaults count as blank)
+  const hasChanges = (Object.keys(EMPTY_FORM) as (keyof typeof EMPTY_FORM)[]).some(
+    (k) => String(form[k] ?? "").trim() !== EMPTY_FORM[k]
+  );
+
   const clearForm = () => {
     setForm({ ...EMPTY_FORM });
     setAiEducationOptions([]);
@@ -276,6 +281,22 @@ export default function JobPublish() {
               </svg>
               {t("Leave fields blank and AI will fill them for you")}
             </span>
+            {hasChanges && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={clearForm}
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1.5 mt-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-green-50 to-emerald-50 border border-green-200 text-green-600 font-semibold text-xs shadow-sm hover:from-green-100 hover:to-emerald-100 transition disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182" />
+                  </svg>
+                  {t("Clear")}
+                </button>
+              </>
+            )}
           </p>
         </div>
       }
@@ -427,15 +448,7 @@ export default function JobPublish() {
 
         {error && <p className="text-sm text-red-600">{error}</p>}
 
-        <div className="flex flex-col-reverse sm:flex-row gap-3">
-          <button
-            type="button"
-            onClick={clearForm}
-            disabled={submitting}
-            className="sm:w-40 px-6 py-3 text-sm font-semibold text-slate-600 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {t("Clear")}
-          </button>
+        <div className="flex flex-col sm:flex-row gap-3">
           <button
             type="submit"
             disabled={submitting}

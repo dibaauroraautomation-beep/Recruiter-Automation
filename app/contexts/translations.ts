@@ -349,6 +349,17 @@ const translations: Record<string, Record<string, string>> = {
     /* ---- Settings ---- */
     "Account & Preferences": "Konto & Einstellungen",
     "Manage your profile details, security options, and subscription settings.": "Verwalte deine Profildetails, Sicherheitsoptionen und Abonnement-Einstellungen.",
+
+    /* ---- CV Bank and Ranking: bulk selection ---- */
+    "All selected": "Alle ausgewählt",
+    "selected": "ausgewählt",
+    "Select candidates to reject several at once": "Kandidaten auswählen, um mehrere gleichzeitig abzulehnen",
+    "Clear selection": "Auswahl aufheben",
+    "Reject Selected": "Ausgewählte ablehnen",
+    "Select all": "Alle auswählen",
+    "Select candidate": "Kandidat auswählen",
+    "Send Rejection Email": "Absage-E-Mail senden",
+    "Rejection Email Sent": "Absage-E-Mail gesendet",
   },
 };
 
