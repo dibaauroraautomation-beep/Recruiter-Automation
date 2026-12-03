@@ -40,6 +40,23 @@ const COLUMNS: { key: string; label: string; width: string; hidden?: boolean }[]
   // { key: "noticeperiod", label: "Notice Period", width: "4%" },
 ];
 
+// long free-text columns: shown in the table but not offered in the "+" filter menu
+const NON_FILTERABLE_KEYS = ["strengths", "gaprisk", "summarycomment"];
+
+// Default text of the bulk rejection email. {name}, {jobTitle}, {company} and {sender}
+// are replaced for every candidate when the emails are sent.
+const DEFAULT_REJECT_MESSAGE = `Dear {name},
+
+Thank you for applying for the {jobTitle} position at {company} and for the time you invested in the process.
+
+After careful consideration, we have decided not to move forward with your application at this time. We truly appreciate your interest and encourage you to apply for future openings.
+
+We wish you all the best in your job search.
+
+Best regards,
+{sender}
+{company}`;
+
 const JOB_TITLE_KEY = "formtitle";
 const ATS_SCORE_KEY = "atsscore";
 const BREAKDOWN_KEY = "scorebreakdown"; // fetched but never rendered as its own column
@@ -230,6 +247,10 @@ function FileIcon() {
   );
 }
 
+// One counter for every FilterBar (the page and the popup both add filters), so two
+// filters can never share an id. Id 0 is reserved for the default filter set by the page.
+let filterIdCounter = 1;
+
 interface FilterBarProps {
   columns: { key: string; label: string }[];
   columnInfo: Record<string, ColumnInfo>;
@@ -238,6 +259,7 @@ interface FilterBarProps {
   search: string;
   onSearchChange: (value: string) => void;
   t: (key: string) => string;
+  chipsOnly?: boolean; // popup mode: only the filter chips + the "+" button
 }
 
 function FilterBar({
@@ -248,11 +270,11 @@ function FilterBar({
   search,
   onSearchChange,
   t,
+  chipsOnly = false,
 }: FilterBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuQuery, setMenuQuery] = useState("");
   const [openMultiId, setOpenMultiId] = useState<number | null>(null);
-  const nextId = useRef(1); // id 0 is reserved for the default filter set by the page
 
   // close the column menu / multi-select popover on outside click or Escape
   useEffect(() => {
@@ -276,7 +298,7 @@ function FilterBar({
   }, []);
 
   const addFilter = (colKey: string) => {
-    onFiltersChange([...filters, { id: nextId.current++, colKey, value: "", values: [] }]);
+    onFiltersChange([...filters, { id: filterIdCounter++, colKey, value: "", values: [] }]);
     setMenuOpen(false);
     setMenuQuery("");
   };
@@ -293,22 +315,7 @@ function FilterBar({
     t(c.label).toLowerCase().includes(menuQuery.trim().toLowerCase())
   );
 
-  return (
-    <div className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm">
-      {/* SEARCH */}
-      <div className="flex items-center gap-2.5">
-        <SearchIcon />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={t("Search jobs, candidates...")}
-          autoComplete="off"
-          className="flex-1 border-0 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
-        />
-      </div>
-
-      {/* FILTER CHIPS + ADD BUTTON */}
+  const chipsRow = (
       <div className="flex flex-wrap items-center gap-2">
         {filters.map((f) => {
           const col = columns.find((c) => c.key === f.colKey);
@@ -454,6 +461,26 @@ function FilterBar({
           )}
         </div>
       </div>
+  );
+
+  if (chipsOnly) return chipsRow;
+
+  return (
+    <div className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm">
+      {/* SEARCH */}
+      <div className="flex items-center gap-2.5">
+        <SearchIcon />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder={t("Search jobs, candidates...")}
+          autoComplete="off"
+          className="flex-1 border-0 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
+        />
+      </div>
+
+      {chipsRow}
     </div>
   );
 }
@@ -507,6 +534,8 @@ export default function CandidateScoring() {
   // row selection for bulk rejection, keyed by row index
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const [bulkSending, setBulkSending] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState(DEFAULT_REJECT_MESSAGE); // optional note added to the bulk rejection emails
+  const [bulkModalOpen, setBulkModalOpen] = useState(false); // popup listing who will get the rejection email
   // The table scrolls inside its own box that always ends at the bottom of the screen,
   // so the one horizontal scrollbar is always visible and never needs a page scroll.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -647,6 +676,24 @@ export default function CandidateScoring() {
     }
   };
 
+  // a filter with nothing typed / picked yet does not restrict anything
+  const isActiveFilter = (f: FilterChip) => {
+    const info = columnInfo[f.colKey];
+    if (!info) return false;
+    return info.kind === "multi" ? f.values.length > 0 : f.value.trim() !== "";
+  };
+
+  // Filters on the SAME column are OR-ed (AI Engineer OR AI Agent Specialist);
+  // different columns are AND-ed (Job Title AND Candidate Match).
+  const filterGroups: FilterChip[][] = [];
+  for (const f of filters.filter(isActiveFilter)) {
+    const group = filterGroups.find((g) => g[0].colKey === f.colKey);
+    if (group) group.push(f);
+    else filterGroups.push([f]);
+  }
+  const matchesAllFilters = (index: number) =>
+    filterGroups.every((group) => group.some((f) => matchesFilter(f, index)));
+
   // row order: highest ATS score first; blank scores sink to the bottom
   const sortedIndexes: number[] = [];
   for (let i = 0; i < rowCount; i++) {
@@ -666,14 +713,14 @@ export default function CandidateScoring() {
 
   // rows that survive the search box and every filter chip
   const rowIndexes = sortedIndexes.filter(
-    (i) => matchesSearch(i) && filters.every((f) => matchesFilter(f, i))
+    (i) => matchesSearch(i) && matchesAllFilters(i)
   );
 
     // ===== REJECTION NOTIFICATION =====
   // Sends ONE candidate to the n8n webhook. The payload carries the full row:
   // every column of the table, visible or hidden, under "candidate".
   // Returns true when the webhook accepted the request.
-  const sendReject = async (index: number): Promise<boolean> => {
+  const sendReject = async (index: number, message = ""): Promise<boolean> => {
     if (rejectingRows.has(index) || rejectedRows.has(index)) return false;
 
     setRejectingRows((prev) => new Set(prev).add(index));
@@ -702,6 +749,7 @@ export default function CandidateScoring() {
       phone: valueOf("phoneno"),
       jobTitle: valueOf(JOB_TITLE_KEY),
       rejectedBy: user?.name ?? null,
+      message: message.trim() || null, // optional note typed in the bulk popup
       candidate,
     };
 
@@ -776,23 +824,67 @@ export default function CandidateScoring() {
 
   const clearSelection = () => setSelectedRows(new Set());
 
+  // While the rejection popup is open, editing its filters selects everyone who matches the
+  // new filters, so they show up in the popup list (and get the email) straight away.
+  const popupFilterKey = JSON.stringify([filters, search]);
+  const lastPopupFilterKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!bulkModalOpen) {
+      lastPopupFilterKey.current = null;
+      return;
+    }
+    if (lastPopupFilterKey.current === null) {
+      lastPopupFilterKey.current = popupFilterKey; // popup just opened: keep the current selection
+      return;
+    }
+    if (lastPopupFilterKey.current === popupFilterKey) return;
+    lastPopupFilterKey.current = popupFilterKey;
+    setSelectedRows((prev) => {
+      const next = new Set(prev);
+      selectableRows.forEach((i) => next.add(i));
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bulkModalOpen, popupFilterKey]);
+
   // sends every selected candidate to the same webhook, one after another,
   // so the existing n8n workflow works unchanged and the mail service is not flooded
   const rejectSelected = async () => {
     const targets = selectedVisible.filter((i) => !rejectingRows.has(i));
     if (targets.length === 0 || bulkSending) return;
 
-    const ok = window.confirm(
-      `${t("Send a rejection notification to the selected candidates?")} (${targets.length})`
-    );
-    if (!ok) return;
+    // company name comes from the Settings page (saved in this browser)
+    let company = "";
+    try {
+      company = JSON.parse(localStorage.getItem("settingsProfile") ?? "{}").companyName ?? "";
+    } catch {
+      // ignore a broken saved value
+    }
 
     setBulkSending(true);
     for (const i of targets) {
-      await sendReject(i);
+      // fill the {parameters} for this candidate
+      const values: Record<string, string> = {
+        name: detailOf("fullname", i) || "Candidate",
+        jobTitle: detailOf("formtitle", i) || "advertised",
+        company: company || "our company",
+        sender: user?.name ?? "",
+      };
+      const personalised = bulkMessage.replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+      await sendReject(i, personalised);
     }
     setBulkSending(false);
+    setBulkModalOpen(false);
+    setBulkMessage(DEFAULT_REJECT_MESSAGE);
   };
+
+  // details shown in the popup for one selected candidate
+  const detailOf = (key: string, index: number): string => {
+    const header = resolveKey(rawHeaders, key);
+    const value = header ? String(datas?.[header]?.[index] ?? "") : "";
+    return isBlank(value) ? "" : value.trim();
+  };
+  const bulkTargets = selectedVisible.filter((i) => !rejectingRows.has(i));
 
   // values for the open modal
   const modalName =
@@ -826,7 +918,9 @@ export default function CandidateScoring() {
     >
       {/* ===== Search + filters ===== */}
       <FilterBar
-        columns={columns.map((c) => ({ key: c.key, label: c.label }))}
+        columns={columns
+          .filter((c) => !NON_FILTERABLE_KEYS.includes(c.key))
+          .map((c) => ({ key: c.key, label: c.label }))}
         columnInfo={columnInfo}
         filters={filters}
         onFiltersChange={setFilters}
@@ -875,7 +969,7 @@ export default function CandidateScoring() {
             )}
             <button
               type="button"
-              onClick={rejectSelected}
+              onClick={() => setBulkModalOpen(true)}
               disabled={selectedVisible.length === 0 || bulkSending}
               className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -885,6 +979,121 @@ export default function CandidateScoring() {
             </button>
           </div>
         </div>
+        {/* popup: who will get the rejection email, then confirm */}
+        {bulkModalOpen && (
+          <div
+            className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4"
+            onClick={() => !bulkSending && setBulkModalOpen(false)}
+          >
+            <div
+              className="flex max-h-[90vh] w-full max-w-5xl flex-col rounded-xl bg-white p-7 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              <h2 className="text-lg font-semibold text-slate-900">{t("Send Rejection Emails")}</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {bulkTargets.length} {t("candidates will receive a rejection email. This cannot be undone.")}
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-400">{t("Filters")}:</span>
+                {search.trim() && (
+                  <span className="inline-flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-1.5 text-[13px] text-slate-600">
+                    {t("Search")}: {search.trim()}
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      aria-label={t("Remove filter")}
+                      className="text-base leading-none text-slate-500 hover:text-slate-800"
+                    >
+                      &times;
+                    </button>
+                  </span>
+                )}
+                <FilterBar
+                  chipsOnly
+                  columns={columns
+                    .filter((c) => !NON_FILTERABLE_KEYS.includes(c.key))
+                    .map((c) => ({ key: c.key, label: c.label }))}
+                  columnInfo={columnInfo}
+                  filters={filters}
+                  onFiltersChange={setFilters}
+                  search={search}
+                  onSearchChange={setSearch}
+                  t={t}
+                />
+              </div>
+
+              {/* two columns: selected candidates (left) | email message (right) */}
+              <div className="mt-4 grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-y-auto md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+              <ul className="min-h-[8rem] space-y-2 overflow-y-auto pr-1 md:max-h-[24rem]">
+                {bulkTargets.map((i) => {
+                  const name = detailOf("fullname", i);
+                  const job = detailOf("formtitle", i);
+                  const email = detailOf("email", i);
+                  const score = detailOf("atsscore", i);
+                  return (
+                    <li
+                      key={i}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-800">{name || NOT_AVAILABLE}</p>
+                        <p className="truncate text-xs text-slate-500">{job || NOT_AVAILABLE}</p>
+                        <p className="truncate text-xs text-slate-400">{email || NOT_AVAILABLE}</p>
+                      </div>
+                      {score && (
+                        <span className="shrink-0 rounded-md bg-slate-800 px-2 py-0.5 text-xs font-semibold text-white">
+                          {/^\d+(\.\d+)?$/.test(score) ? `${score}%` : score}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                  {t("Message to candidates")}
+                </label>
+                <textarea
+                  value={bulkMessage}
+                  onChange={(e) => setBulkMessage(e.target.value)}
+                  disabled={bulkSending}
+                  rows={14}
+                  placeholder={t("Add a personal note that will be included in the rejection email...")}
+                  className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:opacity-60"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t("Parameters")}: <code>{"{name}"}</code> <code>{"{jobTitle}"}</code>{" "}
+                  <code>{"{company}"}</code> <code>{"{sender}"}</code> —{" "}
+                  {t("replaced with each candidate's details when sent.")}
+                </p>
+              </div>
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(false)}
+                  disabled={bulkSending}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {t("Cancel")}
+                </button>
+                <button
+                  type="button"
+                  onClick={rejectSelected}
+                  disabled={bulkSending || bulkTargets.length === 0}
+                  className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {bulkSending ? t("Sending...") : `${t("Send Rejection Emails")} (${bulkTargets.length})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {/* the only scroll area: vertical + horizontal scrollbars stay inside the screen */}
         <div
           ref={scrollRef}
@@ -993,7 +1202,11 @@ export default function CandidateScoring() {
                           <td key={col.key} className="py-4 px-5 align-top">
                             <div className="flex items-center gap-1.5">
                               <span className="text-xs font-semibold text-slate-700">
-                                {empty ? NOT_AVAILABLE : value}
+                                {empty
+                                  ? NOT_AVAILABLE
+                                  : /^\d+(\.\d+)?$/.test(value.trim())
+                                    ? `${value.trim()}%`
+                                    : value}
                               </span>
                               {hasBreakdown && (
                                 <button
