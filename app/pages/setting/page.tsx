@@ -4,7 +4,8 @@ import Card from "@/app/components/Card";
 import NavAndSidebar from "@/app/components/navAndSidebar";
 import { useUser } from "@/app/contexts/UserContext";
 import { useLanguage } from "@/app/contexts/LanguageContext";
-import { FaCheckCircle } from "react-icons/fa";
+import { FaCheckCircle, FaBuilding, FaUser } from "react-icons/fa";
+import { DEFAULT_ATTACHMENT_ROWS } from "@/app/lib/attachmentDefaults";
 
 // Saved in this browser only (no backend yet).
 const STORAGE_KEY = "settingsProfile";
@@ -29,6 +30,7 @@ type Profile = {
   department: string;
   userEmail: string;
   userPhone: string;
+  attachments: string; // custom text, one entry per line
 };
 
 const EMPTY_PROFILE: Profile = {
@@ -49,10 +51,18 @@ const EMPTY_PROFILE: Profile = {
   department: "",
   userEmail: "",
   userPhone: "",
+  attachments: DEFAULT_ATTACHMENT_ROWS.join("\n"), // starting rows, can be edited or removed
 };
 
 // Fields that must be filled before saving
 const REQUIRED: (keyof Profile)[] = ["companyName", "fullName", "userEmail"];
+
+// which fields live on which tab (used to flag a tab that still has errors)
+const COMPANY_FIELDS: (keyof Profile)[] = [
+  "companyName", "industry", "companySize", "website", "careersPage", "companyEmail",
+  "companyPhone", "registrationId", "country", "city", "address", "about",
+];
+const USER_FIELDS: (keyof Profile)[] = ["fullName", "jobTitle", "department", "userEmail", "userPhone"];
 
 const COMPANY_SIZES = ["1-10", "11-50", "51-200", "201-500", "501-1000", "1000+"];
 
@@ -63,6 +73,10 @@ const COPY = {
     companySubtitle: "Tell us about your company. This is used when posting jobs and contacting candidates.",
     userTitle: "Your Information",
     userSubtitle: "The person managing this account.",
+    attachments: "Attachments",
+    rowPlaceholder: "Type your own text...",
+    addRow: "Add row",
+    removeRow: "Remove row",
     companyName: "Company Name",
     industry: "Industry",
     industryPh: "e.g. Software, Healthcare",
@@ -97,6 +111,10 @@ const COPY = {
     companySubtitle: "Erzählen Sie uns von Ihrem Unternehmen. Die Angaben werden für Stellenanzeigen und die Kontaktaufnahme mit Kandidaten verwendet.",
     userTitle: "Ihre Angaben",
     userSubtitle: "Die Person, die dieses Konto verwaltet.",
+    attachments: "Anhänge",
+    rowPlaceholder: "Eigenen Text eingeben...",
+    addRow: "Zeile hinzufügen",
+    removeRow: "Zeile entfernen",
     companyName: "Firmenname",
     industry: "Branche",
     industryPh: "z. B. Software, Gesundheitswesen",
@@ -145,6 +163,25 @@ export default function Settings() {
   const [tried, setTried] = useState(false); // errors only show after Save is pressed
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const nameApplied = useRef(false);
+  // the Attachments field is saved as one text; every line is one row
+  const attachmentRows = form.attachments === "" ? [""] : form.attachments.split("\n");
+  const [tab, setTab] = useState<"company" | "user">("company");
+
+  // opened from the Hired Candidates gear icon (?tab=user&focus=attachments): show that field
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "user") setTab("user");
+    if (params.get("focus") === "attachments") {
+      setTab("user");
+      // wait one tick so the tab is on screen before scrolling / focusing
+      const timer = setTimeout(() => {
+        const box = document.getElementById("attachments-field");
+        box?.scrollIntoView({ behavior: "smooth", block: "center" });
+        box?.querySelector("input")?.focus();
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, []);
 
   // load what was saved before
   useEffect(() => {
@@ -177,12 +214,21 @@ export default function Settings() {
     return "";
   };
 
+  const tabs = [
+    { id: "company" as const, label: c.companyTitle, Icon: FaBuilding, fields: COMPANY_FIELDS },
+    { id: "user" as const, label: c.userTitle, Icon: FaUser, fields: USER_FIELDS },
+  ];
+
   const hasErrors = (Object.keys(EMPTY_PROFILE) as (keyof Profile)[]).some((k) => errorFor(k));
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (hasErrors) return;
+    if (hasErrors) {
+      // jump to the first tab that still has a problem
+      setTab(COMPANY_FIELDS.some((k) => errorFor(k)) ? "company" : "user");
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(form));
     } catch {
@@ -234,79 +280,160 @@ export default function Settings() {
       ]}
     >
       <form onSubmit={handleSave} noValidate className="w-full space-y-6">
-        {/* COMPANY */}
-        <Card
-          header={
-            <div className="py-1">
-              <h2 className="text-xl font-bold text-slate-800">{c.companyTitle}</h2>
-              <p className="text-sm text-slate-400 mt-1">{c.companySubtitle}</p>
-            </div>
-          }
-        >
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {field("companyName", c.companyName, { required: true })}
-              {field("industry", c.industry, { placeholder: c.industryPh })}
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">{c.companySize}</label>
-                <select
-                  value={form.companySize}
-                  onChange={(e) => update("companySize", e.target.value)}
-                  className={`${inputBase} ${inputOk}`}
+        <div className="flex flex-col gap-5">
+          {/* HORIZONTAL BAR */}
+          <nav
+            aria-label="Settings sections"
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
+          >
+            {tabs.map((tb) => {
+              const active = tab === tb.id;
+              const hasProblem = tried && tb.fields.some((k) => errorFor(k));
+              return (
+                <button
+                  key={tb.id}
+                  type="button"
+                  onClick={() => setTab(tb.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={
+                    "flex items-center gap-2.5 whitespace-nowrap rounded-lg px-5 py-2.5 text-sm font-semibold transition " +
+                    (active
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-slate-100")
+                  }
                 >
-                  <option value="">{c.selectSize}</option>
-                  {COMPANY_SIZES.map((s) => (
-                    <option key={s} value={s}>
-                      {s} {c.employees}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {field("registrationId", c.registrationId)}
+                  <tb.Icon className="h-4 w-4 shrink-0" />
+                  <span>{tb.label}</span>
+                  {hasProblem && <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" aria-label={c.required} />}
+                </button>
+              );
+            })}
+          </nav>
 
-              {field("website", c.website, { type: "url", placeholder: "https://" })}
-              {field("careersPage", c.careersPage, { type: "url", placeholder: "https://" })}
+          {/* TAB CONTENT: both stay mounted so nothing typed is lost when switching */}
+          <div className="min-w-0 flex-1">
+            <div className={tab === "company" ? "" : "hidden"}>
+                {/* COMPANY */}
+                <Card
+                  header={
+                    <div className="py-1">
+                      <h2 className="text-xl font-bold text-slate-800">{c.companyTitle}</h2>
+                      <p className="text-sm text-slate-400 mt-1">{c.companySubtitle}</p>
+                    </div>
+                  }
+                >
+                  <div className="space-y-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                      {field("companyName", c.companyName, { required: true })}
+                      {field("industry", c.industry, { placeholder: c.industryPh })}
 
-              {field("companyEmail", c.companyEmail, { type: "email" })}
-              {field("companyPhone", c.companyPhone, { type: "tel" })}
+                      <div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-1.5">{c.companySize}</label>
+                        <select
+                          value={form.companySize}
+                          onChange={(e) => update("companySize", e.target.value)}
+                          className={`${inputBase} ${inputOk}`}
+                        >
+                          <option value="">{c.selectSize}</option>
+                          {COMPANY_SIZES.map((s) => (
+                            <option key={s} value={s}>
+                              {s} {c.employees}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {field("registrationId", c.registrationId)}
 
-              {field("country", c.country)}
-              {field("city", c.city)}
+                      {field("website", c.website, { type: "url", placeholder: "https://" })}
+                      {field("careersPage", c.careersPage, { type: "url", placeholder: "https://" })}
+
+                      {field("companyEmail", c.companyEmail, { type: "email" })}
+                      {field("companyPhone", c.companyPhone, { type: "tel" })}
+
+                      {field("country", c.country)}
+                      {field("city", c.city)}
+                    </div>
+
+                    {field("address", c.address)}
+
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">{c.about}</label>
+                      <textarea
+                        value={form.about}
+                        onChange={(e) => update("about", e.target.value)}
+                        placeholder={c.aboutPh}
+                        rows={4}
+                        className={`${inputBase} ${inputOk}`}
+                      />
+                    </div>
+                  </div>
+                </Card>
+
             </div>
+            <div className={tab === "user" ? "" : "hidden"}>
+                {/* USER */}
+                <Card
+                  header={
+                    <div className="py-1">
+                      <h2 className="text-xl font-bold text-slate-800">{c.userTitle}</h2>
+                      <p className="text-sm text-slate-400 mt-1">{c.userSubtitle}</p>
+                    </div>
+                  }
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    {field("fullName", c.fullName, { required: true })}
+                    {field("jobTitle", c.jobTitle, { placeholder: c.jobTitlePh })}
+                    {field("department", c.department)}
+                    {field("userPhone", c.userPhone, { type: "tel" })}
+                    {field("userEmail", c.userEmail, { type: "email", required: true })}
 
-            {field("address", c.address)}
+                    {/* ATTACHMENTS: ONE field that holds many rows (saved as one text, a row per line) */}
+                    <div id="attachments-field">
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">{c.attachments}</label>
+                      <div className="overflow-hidden rounded-xl border border-slate-300 bg-white focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-200">
+                        {attachmentRows.map((row, i) => (
+                          <div key={i} className="flex items-center gap-2 border-b border-slate-200 px-4">
+                            <input
+                              type="text"
+                              value={row}
+                              onChange={(e) =>
+                                update(
+                                  "attachments",
+                                  attachmentRows.map((r, n) => (n === i ? e.target.value : r)).join("\n")
+                                )
+                              }
+                              placeholder={c.rowPlaceholder}
+                              className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                update("attachments", attachmentRows.filter((_, n) => n !== i).join("\n"))
+                              }
+                              aria-label={c.removeRow}
+                              title={c.removeRow}
+                              className="shrink-0 text-slate-400 hover:text-rose-600"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => update("attachments", [...attachmentRows, ""].join("\n"))}
+                          className="flex w-full items-center gap-1.5 bg-slate-50 px-4 py-2 text-xs font-semibold text-blue-600 hover:bg-slate-100"
+                        >
+                          <span className="text-base leading-none">+</span>
+                          {c.addRow}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </Card>
 
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1.5">{c.about}</label>
-              <textarea
-                value={form.about}
-                onChange={(e) => update("about", e.target.value)}
-                placeholder={c.aboutPh}
-                rows={4}
-                className={`${inputBase} ${inputOk}`}
-              />
             </div>
           </div>
-        </Card>
-
-        {/* USER */}
-        <Card
-          header={
-            <div className="py-1">
-              <h2 className="text-xl font-bold text-slate-800">{c.userTitle}</h2>
-              <p className="text-sm text-slate-400 mt-1">{c.userSubtitle}</p>
-            </div>
-          }
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            {field("fullName", c.fullName, { required: true })}
-            {field("jobTitle", c.jobTitle, { placeholder: c.jobTitlePh })}
-            {field("department", c.department)}
-            {field("userPhone", c.userPhone, { type: "tel" })}
-            {field("userEmail", c.userEmail, { type: "email", required: true })}
-          </div>
-        </Card>
+        </div>
 
         {/* SAVE */}
         <div className="flex flex-wrap items-center gap-4">

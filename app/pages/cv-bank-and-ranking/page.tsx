@@ -11,6 +11,9 @@ const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/candidate-data
 // Fired when the Reject button of a row is clicked.
 // TODO: replace with the real n8n webhook URL for the rejection notification.
 const REJECT_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook/rejection-email";
+// also told about every rejection, so the candidate's status can be updated
+const STATUS_UPDATE_URL = "https://n8naurora.duckdns.org/webhook/statusUpdate";
+// const STATUS_UPDATE_URL = "https://n8naurora.duckdns.org/webhook-test/statusUpdate";
 
 // how many words to show when a long cell is collapsed
 const COLLAPSED_WORD_COUNT = 5;
@@ -752,6 +755,23 @@ export default function CandidateScoring() {
       message: message.trim() || null, // optional note typed in the bulk popup
       candidate,
     };
+
+    // Tell the n8n statusUpdate webhook (a GET) about this rejection. It is sent on its own,
+    // whatever happens to the rejection email, and a failure is only logged.
+    const statusParams = new URLSearchParams({
+      email: payload.email ?? "",
+      name: payload.fullName ?? "",
+      jobTitle: payload.jobTitle ?? "",
+      phone: payload.phone ?? "",
+      rejectedBy: payload.rejectedBy ?? "",
+      rowIndex: String(index),
+      status: "Rejected",
+    });
+    fetch(`${STATUS_UPDATE_URL}?${statusParams.toString()}`, { method: "GET" })
+      .then((r) => {
+        if (!r.ok) console.error("Status update webhook responded with status " + r.status);
+      })
+      .catch((e) => console.error("Status update webhook failed:", e));
 
     try {
       const response = await fetch(REJECT_WEBHOOK_URL, {

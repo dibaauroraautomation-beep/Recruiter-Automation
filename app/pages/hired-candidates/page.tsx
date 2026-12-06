@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps } from "react";
+import Link from "next/link";
 import NavAndSidebar from "@/app/components/navAndSidebar";
 import TableComponent, { type TableData } from "@/app/components/TableComponent";
 import { useEvaluations } from "@/app/hooks/useEvaluations";
 import { useUser } from "@/app/contexts/UserContext";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
 import { useMinScoreSetting } from "@/app/hooks/useMinScoreSetting";
+import { DEFAULT_ATTACHMENT_ROWS } from "@/app/lib/attachmentDefaults";
 type NavProps = ComponentProps<typeof NavAndSidebar>;
 
 /* ------------------------------------------------------------------ */
@@ -124,11 +126,11 @@ function parseStatus(raw?: string): SelectionStatus | undefined {
 const COLUMNS: { key: string; label: string; width: string }[] = [
   { key: "formtitle", label: "Job Title", width: "11%" },
   { key: "fullname", label: "Full Name", width: "11%" },
-  { key: "attachments", label: "Attachments", width: "9%" },
+  { key: "attachments", label: "Attachments", width: "15%" },
   { key: "cvlink", label: "CV Link", width: "8%" },
   { key: "location", label: "Location", width: "12%" },
   { key: "totalscore", label: "Total Score", width: "9%" },
-  { key: "summarycomment", label: "Overview", width: "40%" },
+  { key: "summarycomment", label: "Overview", width: "34%" },
 ];
 
 function resolveKey(rawHeaders: string[], key: string): string | null {
@@ -375,66 +377,126 @@ function ValueOrNotAvailable({ text }: { text: string }) {
   return <>{text}</>;
 }
 
-// Attachments cell: pick files from the computer and list them with a remove button.
+// Attachments cell: the rows typed in Settings > Your Information > Attachments.
+// Every row has two states:
+//   before upload: grey circle + row name; an upload button shows when the row is hovered
+//   after upload:  green check + row name + the file name and a button to remove it
+// Hovering the cell also shows one settings icon in the corner that opens that Settings field.
 // Files are only kept in the page's state (nothing is saved or sent anywhere).
+const ATTACHMENT_SETTINGS_HREF = "/pages/setting?tab=user&focus=attachments";
+
 function AttachmentUpload({
+  rows,
   files,
-  onAdd,
+  onUpload,
   onRemove,
   candidateName,
 }: {
-  files: File[];
-  onAdd: (files: File[]) => void;
-  onRemove: (index: number) => void;
+  rows: string[];
+  files: Record<string, File>;
+  onUpload: (row: string, file: File) => void;
+  onRemove: (row: string) => void;
   candidateName: string;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const pendingRow = useRef<string | null>(null); // which row the file picker was opened for
 
   return (
-    <div className="flex flex-col items-start gap-1.5">
+    <div className="group/att relative min-h-[1.5rem] pr-7">
+      {/* the one settings icon, top-right corner of the cell, visible while hovering the cell */}
+      <Link
+        href={ATTACHMENT_SETTINGS_HREF}
+        aria-label="Edit attachment rows in Settings"
+        title="Edit attachment rows in Settings"
+        className="absolute right-0 top-0 flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-indigo-600 focus-visible:opacity-100 group-hover/att:opacity-100"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+          strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </Link>
+
       <input
         ref={inputRef}
         type="file"
-        multiple
         className="hidden"
         onChange={(e) => {
-          const picked = Array.from(e.target.files ?? []);
-          if (picked.length) onAdd(picked);
+          const file = e.target.files?.[0];
+          if (file && pendingRow.current) onUpload(pendingRow.current, file);
+          pendingRow.current = null;
           e.target.value = ""; // lets the same file be picked again
         }}
       />
-      <button
-        type="button"
-        onClick={() => inputRef.current?.click()}
-        aria-label={`Upload files for ${candidateName}`}
-        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
-          strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <path d="m17 8-5-5-5 5" />
-          <path d="M12 3v12" />
-        </svg>
-        Upload file
-      </button>
-      {files.length > 0 && (
-        <ul className="w-full space-y-1">
-          {files.map((f, i) => (
-            <li
-              key={`${f.name}-${f.size}-${i}`}
-              className="flex items-center justify-between gap-2 rounded-md bg-slate-100 px-2 py-1 text-[11px] text-slate-700"
-            >
-              <span className="truncate" title={f.name}>{f.name}</span>
-              <button
-                type="button"
-                onClick={() => onRemove(i)}
-                aria-label={`Remove ${f.name}`}
-                className="shrink-0 text-slate-400 hover:text-rose-600"
-              >
-                ✕
-              </button>
-            </li>
-          ))}
+
+      {rows.length === 0 ? (
+        <span className="text-[11px] italic text-slate-400">No attachment rows yet</span>
+      ) : (
+        <ul className="w-full space-y-1.5">
+          {rows.map((row) => {
+            const file = files[row];
+            return (
+              <li key={row} className="group/row min-w-0 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  {/* clicking the row name also opens the file picker (on an uploaded row it replaces the file) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pendingRow.current = row;
+                      inputRef.current?.click();
+                    }}
+                    title={file ? `Replace ${row}` : `Upload ${row}`}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
+                  >
+                    {file ? (
+                      <span className="shrink-0 text-emerald-600" aria-hidden="true">✓</span>
+                    ) : (
+                      <span className="shrink-0 text-slate-300" aria-hidden="true">○</span>
+                    )}
+                    <span
+                      className={"min-w-0 flex-1 truncate font-semibold " + (file ? "text-emerald-700" : "text-slate-600")}
+                    >
+                      {row}
+                    </span>
+                  </button>
+                  {/* BEFORE upload: the upload button only shows while hovering the row */}
+                  {!file && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pendingRow.current = row;
+                        inputRef.current?.click();
+                      }}
+                      aria-label={`Upload ${row} for ${candidateName}`}
+                      title={`Upload ${row}`}
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-slate-500 opacity-0 transition hover:bg-slate-50 hover:text-indigo-600 focus-visible:opacity-100 group-hover/row:opacity-100"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+                        strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <path d="m17 8-5-5-5 5" />
+                        <path d="M12 3v12" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+                {/* AFTER upload */}
+                {file && (
+                  <div className="ml-5 mt-0.5 flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                    <span className="truncate" title={file.name}>{file.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onRemove(row)}
+                      aria-label={`Remove ${file.name}`}
+                      className="shrink-0 text-emerald-600/70 hover:text-rose-600"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -540,7 +602,38 @@ export default function InterviewEvaluationPage() {
   const [datas, setDatas] = useState<TableData | null>(null);
 
   /* ---------------- files picked in the Attachments column (kept in memory only) ---------------- */
-  const [uploadedFiles, setUploadedFiles] = useState<Record<string, File[]>>({});
+  // candidate id -> (attachment row -> uploaded file)
+  const [uploadedFiles, setUploadedFiles] = useState<Record<string, Record<string, File>>>({});
+
+  // the rows typed in Settings > Your Information > Attachments (one per line)
+  const [attachmentRows, setAttachmentRows] = useState<string[]>([]);
+  useEffect(() => {
+    const read = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("settingsProfile") ?? "{}");
+        // never saved in Settings yet: use the default rows
+        const text =
+          typeof saved.attachments === "string"
+            ? saved.attachments
+            : DEFAULT_ATTACHMENT_ROWS.join("\n");
+        const lines = text
+          .split("\n")
+          .map((l: string) => l.trim())
+          .filter(Boolean);
+        setAttachmentRows(Array.from(new Set(lines))); // a repeated line would clash, keep it once
+      } catch {
+        setAttachmentRows(DEFAULT_ATTACHMENT_ROWS);
+      }
+    };
+    read();
+    // pick up changes made in another tab or after coming back from Settings
+    window.addEventListener("focus", read);
+    window.addEventListener("storage", read);
+    return () => {
+      window.removeEventListener("focus", read);
+      window.removeEventListener("storage", read);
+    };
+  }, []);
 
   /* ---------------- persisted evaluations (Supabase) ---------------- */
   const { rows: evals, loading: evalsLoading, saveEvaluation } = useEvaluations();
@@ -1101,19 +1194,20 @@ export default function InterviewEvaluationPage() {
                             case "attachments":
                               cellContent = (
                                 <AttachmentUpload
-                                  files={uploadedFiles[candidate.id] ?? []}
+                                  rows={attachmentRows}
+                                  files={uploadedFiles[candidate.id] ?? {}}
                                   candidateName={candidate.name}
-                                  onAdd={(added) =>
+                                  onUpload={(row, file) =>
                                     setUploadedFiles((prev) => ({
                                       ...prev,
-                                      [candidate.id]: [...(prev[candidate.id] ?? []), ...added],
+                                      [candidate.id]: { ...(prev[candidate.id] ?? {}), [row]: file },
                                     }))
                                   }
-                                  onRemove={(idx) =>
-                                    setUploadedFiles((prev) => ({
-                                      ...prev,
-                                      [candidate.id]: (prev[candidate.id] ?? []).filter((_, n) => n !== idx),
-                                    }))
+                                  onRemove={(row) =>
+                                    setUploadedFiles((prev) => {
+                                      const { [row]: _removed, ...rest } = prev[candidate.id] ?? {};
+                                      return { ...prev, [candidate.id]: rest };
+                                    })
                                   }
                                 />
                               );
