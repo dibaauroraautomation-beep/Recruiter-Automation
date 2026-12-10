@@ -10,13 +10,16 @@ import { useUser } from "@/app/contexts/UserContext";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
 import { useMinScoreSetting } from "@/app/hooks/useMinScoreSetting";
 import { DEFAULT_ATTACHMENT_ROWS } from "@/app/lib/attachmentDefaults";
+import { supabase } from "@/app/lib/supabaseClient";
 type NavProps = ComponentProps<typeof NavAndSidebar>;
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 export const dynamic = "force-dynamic";
-const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/candidate-data";
+// Called with ?uuid=<supabase user id>&email=<login email>; its reply fills the table.
+// const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook-test/hired-candidates";
+const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/hired-candidates";
 const CONFIRMATION_MAIL_URL = "https://n8naurora.duckdns.org/webhook/sent-email";
 
 /* ------------------------------------------------------------------ */
@@ -601,6 +604,25 @@ export default function InterviewEvaluationPage() {
   /* ---------------- fetched candidate data ---------------- */
   const [datas, setDatas] = useState<TableData | null>(null);
 
+  /* ---------------- logged-in Supabase user (uuid + email sent to the webhook) ---------------- */
+  const [authInfo, setAuthInfo] = useState<{ uuid: string; email: string } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (active && data.user) {
+          setAuthInfo({ uuid: data.user.id, email: data.user.email ?? "" });
+        }
+      }
+      if (active) setAuthChecked(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   /* ---------------- files picked in the Attachments column (kept in memory only) ---------------- */
   // candidate id -> (attachment row -> uploaded file)
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, Record<string, File>>>({});
@@ -815,10 +837,11 @@ export default function InterviewEvaluationPage() {
   const rankedRows = useMemo(() => {
     const dir = sortOrder === "desc" ? 1 : -1;
 
-    // Only candidates marked Selected / To Be Hired on Interview & Selection.
+    // This webhook only returns hired candidates, so rows that arrive without a
+    // status are shown too. Pending / Not Selected stay hidden.
     const shortlisted = candidates.filter((c) => {
       const st = allStatuses[c.id];
-      return st === "selected" || st === "hired";
+      return st === undefined || st === "selected" || st === "hired";
     });
 
     const withTotals = shortlisted.map((candidate) => ({
@@ -1003,19 +1026,29 @@ export default function InterviewEvaluationPage() {
     <NavAndSidebar user={user} sidebarHeight="h-screen">
       {/* search box + "+" column filters; also loads and filters the data */}
       <div className="mb-4">
-        <TableComponent
-          title="Candidates"
-          headerOnly
-          filterColumns={COLUMNS.map((c) => ({ label: c.label, aliases: KEY_ALIASES[c.key] ?? [c.key] }))}
-          cols={[]}
-          baseUrl={CANDIDATE_DATA_URL}
-          userId="gh"
-          onData={setDatas}
-          debug={false}
-          dataBaseId="candidate"
-        >
-          <></>
-        </TableComponent>
+        {authInfo ? (
+          <TableComponent
+            title="Candidates"
+            headerOnly
+            filterColumns={COLUMNS.map((c) => ({ label: c.label, aliases: KEY_ALIASES[c.key] ?? [c.key] }))}
+            cols={[]}
+            baseUrl={CANDIDATE_DATA_URL}
+            userId={authInfo.uuid}
+            extraParams={{ uuid: authInfo.uuid, email: authInfo.email }}
+            noCache
+            onData={setDatas}
+            debug={false}
+            dataBaseId="candidate"
+          >
+            <></>
+          </TableComponent>
+        ) : (
+          authChecked && (
+            <p className="text-sm text-red-600">
+              You are not logged in. <Link href="/pages/login" className="underline">Sign in</Link> to load hired candidates.
+            </p>
+          )
+        )}
       </div>
 
       <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">

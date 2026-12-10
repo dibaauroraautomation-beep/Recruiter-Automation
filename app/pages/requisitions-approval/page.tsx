@@ -5,6 +5,8 @@ import NavAndSidebar from "@/app/components/navAndSidebar";
 import { useUser } from "@/app/contexts/UserContext";
 import { useLanguage } from "@/app/contexts/LanguageContext";
 import TableComponent, { type TableData } from "@/app/components/TableComponent";
+import { supabase } from "@/app/lib/supabaseClient";
+import Link from "next/link";
 import {
   FaCheckCircle,
   FaHourglassHalf,
@@ -19,6 +21,11 @@ import {
 } from "react-icons/fa";
 
 const APPROVE_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook/approve-info";
+
+// Called with ?uuid=<supabase user id>&email=<login email>; its reply fills the table.
+// The test URL only works while the n8n node is listening ("Listen for test event").
+// const REQUISITIONS_DATA_URL = "https://n8naurora.duckdns.org/webhook-test/requisitions-approval";
+const REQUISITIONS_DATA_URL = "https://n8naurora.duckdns.org/webhook/requisitions-approval"; // production
 
 // how many words to show when the post description is collapsed
 const COLLAPSED_WORD_COUNT = 5;
@@ -471,6 +478,25 @@ export default function RequisitionsApproval() {
   const { t } = useLanguage();
   const [datas, setDatas] = useState<TableData | null>(null);
 
+  // logged-in Supabase user: its uuid + email are sent to the webhook
+  const [authInfo, setAuthInfo] = useState<{ uuid: string; email: string } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (active && data.user) {
+          setAuthInfo({ uuid: data.user.id, email: data.user.email ?? "" });
+        }
+      }
+      if (active) setAuthChecked(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // COLUMN: STATUS — set only after webhook call succeeds
   const [approvedRows, setApprovedRows] = useState<Set<number>>(new Set());
 
@@ -628,6 +654,7 @@ export default function RequisitionsApproval() {
         user.WebHook_Url["ApplicationsStatus"],
       ]}
     >
+      {authInfo ? (
       <TableComponent
         title="Requisitions Approval"
         // only the columns this page's table reads from the data
@@ -638,8 +665,10 @@ export default function RequisitionsApproval() {
         // rows={[]} returns every column keyed by its real name —
         // no letter formulas, so column order in the response can't break it
         cols={[]}
-        baseUrl="https://n8naurora.duckdns.org/webhook/dataFetch"
-        userId="gh"
+        baseUrl={REQUISITIONS_DATA_URL}
+        userId={authInfo.uuid}
+        extraParams={{ uuid: authInfo.uuid, email: authInfo.email }}
+        noCache
         onData={setDatas}
         debug={false}
         dataBaseId="job link"
@@ -710,6 +739,13 @@ export default function RequisitionsApproval() {
           </tbody>
         </table>
       </TableComponent>
+      ) : (
+        authChecked && (
+          <p className="text-sm text-red-600">
+            You are not logged in. <Link href="/pages/login" className="underline">Sign in</Link> to load requisitions.
+          </p>
+        )
+      )}
     </NavAndSidebar>
   );
 }

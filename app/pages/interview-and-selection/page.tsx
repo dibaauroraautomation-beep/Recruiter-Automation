@@ -8,20 +8,30 @@ import { useEvaluations } from "@/app/hooks/useEvaluations";
 import { useUser } from "@/app/contexts/UserContext";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
 import { useMinScoreSetting } from "@/app/hooks/useMinScoreSetting";
+import { supabase } from "@/app/lib/supabaseClient";
+import Link from "next/link";
 type NavProps = ComponentProps<typeof NavAndSidebar>;
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 export const dynamic = "force-dynamic";
-const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/candidate-data";
-const CONFIRMATION_MAIL_URL = "https://n8naurora.duckdns.org/webhook/sent-email";
+// Called with ?uuid=<supabase user id>&email=<login email>; its reply fills the table.
+// The test URL only works while the n8n node is listening. Switch to /webhook/getCandidateData when live.
+// const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook-test/getCandidateData";
+const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/getCandidateData"; // production
+// Called (GET) when the Confirmation Mail button is clicked:
+//   ?uuid=<login user id>&email=<login email>&StatusForShortListed=<dropdown status>&candidateEmail=...&candidateName=...&jobTitle=...
+// The test URL only works while the n8n node is listening. Switch to /webhook/sendConfirmationMail when live.
+// const CONFIRMATION_MAIL_URL = "https://n8naurora.duckdns.org/webhook-test/sendConfirmationMail";
+const CONFIRMATION_MAIL_URL = "https://n8naurora.duckdns.org/webhook/sendConfirmationMail"; // production
 
-// Called (GET) every time a Final Status option is picked: ?status=<value>&email=<email>
+// Called (GET) every time a Final Status option is picked:
+//   ?uuid=<login user id>&email=<login email>&StatusForShortListed=<value>&candidateEmail=<candidate email>&candidateName=<name>
 // The test URL only works while the n8n node is listening ("Listen for test event").
 // Switch to the production URL below once the workflow is active.
-// const STATUS_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook-test/candidateDataStoring";
-const STATUS_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook/candidateDataStoring";
+// const STATUS_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook-test/updateStatusForShortListed";
+const STATUS_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook/updateStatusForShortListed";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -92,7 +102,7 @@ const KEY_ALIASES: Record<string, string[]> = {
   fullname: ["fullname", "name", "candidatename"],
   formtitle: ["formtitle", "jobtitle", "title"],
   email: ["email", "emailaddress"],
-  finalstatus: ["finalstatus", "status", "selectionstatus", "candidatestatus"],
+  finalstatus: ["statusforshortlisted", "shortlistedstatus", "finalstatus", "status", "selectionstatus", "candidatestatus"],
   atsscore: ["atsscore", "score", "ats", "candidatescore", "cvscore"],
   phoneno: ["phoneno", "phone", "phonenumber"],
   cvlink: ["cvlink", "cv", "resumelink"],
@@ -392,6 +402,25 @@ export default function InterviewEvaluationPage() {
   /* ---------------- fetched candidate data ---------------- */
   const [datas, setDatas] = useState<TableData | null>(null);
 
+  /* ---------------- logged-in Supabase user (uuid + email sent to the webhook) ---------------- */
+  const [authInfo, setAuthInfo] = useState<{ uuid: string; email: string } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (active && data.user) {
+          setAuthInfo({ uuid: data.user.id, email: data.user.email ?? "" });
+        }
+      }
+      if (active) setAuthChecked(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   /* ---------------- persisted evaluations (Supabase) ---------------- */
   const { rows: evals, loading: evalsLoading, saveEvaluation } = useEvaluations();
 
@@ -438,6 +467,22 @@ export default function InterviewEvaluationPage() {
   const [scoreFor, setScoreFor] = useState<Candidate | null>(null);
   const [scoreDraft, setScoreDraft] = useState<Breakdown>(EMPTY_BREAKDOWN);
   const [statusOpenFor, setStatusOpenFor] = useState<string | null>(null);
+  // status picked in this browser session; shown immediately and wins until the page reloads
+  const [localStatuses, setLocalStatuses] = useState<Record<string, SelectionStatus>>({});
+  // screen position of the open status menu (fixed, so the table's scroll box can't clip it)
+  const [statusMenuPos, setStatusMenuPos] = useState<{ top: number; left: number } | null>(null);
+
+  // the menu is positioned on screen, so close it if the page scrolls or resizes
+  useEffect(() => {
+    if (!statusOpenFor) return;
+    const close = () => setStatusOpenFor(null);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [statusOpenFor]);
   const [toast, setToast] = useState<string>("");
   const [sendingMail, setSendingMail] = useState<string | null>(null);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
@@ -518,16 +563,16 @@ export default function InterviewEvaluationPage() {
     return list;
   }, [datas]);
 
-  // Final Status per candidate: a choice made in this app (Supabase) wins,
-  // otherwise the status that came with the n8n data.
+  // Final Status per candidate: what was just picked here wins, then the status
+  // that came with the n8n data, then whatever Supabase has saved.
   const allStatuses = useMemo(() => {
     const map: Record<string, SelectionStatus> = {};
     for (const c of candidates) {
-      const status = statuses[c.id] ?? c.dataStatus;
+      const status = localStatuses[c.id] ?? c.dataStatus ?? statuses[c.id];
       if (status) map[c.id] = status;
     }
     return map;
-  }, [candidates, statuses]);
+  }, [candidates, statuses, localStatuses]);
 
   useEffect(() => {
     const measure = () => {
@@ -606,6 +651,37 @@ export default function InterviewEvaluationPage() {
     );
   }, [candidates, interviewScores, minScore, search, sortKey, sortOrder, totalOf]);
 
+  // Why some rows are not in the table: low CV score, or no name in the data (those rows are skipped)
+  const hiddenInfo = useMemo(() => {
+    const firstCol = datas ? Object.values(datas)[0] : undefined;
+    const rawRows = Array.isArray(firstCol) ? firstCol.length : 0;
+    return {
+      rawRows,
+      noName: Math.max(0, rawRows - candidates.length),
+      lowScore: candidates.filter((c) => c.cvScore < minScore),
+    };
+  }, [datas, candidates, minScore]);
+
+  // DEBUG: shows in the browser console why each candidate is or is not in the table
+  useEffect(() => {
+    if (!datas) return;
+    const firstCol = Object.values(datas)[0];
+    console.log(
+      "[ranking debug] min score:", minScore,
+      "| rows from n8n (after the filter chips):", Array.isArray(firstCol) ? firstCol.length : 0,
+      "| columns:", Object.keys(datas)
+    );
+    console.table(
+      candidates.map((c) => ({
+        name: c.name,
+        role: c.role,
+        cvScore: c.cvScore,
+        passesMinScore: c.cvScore >= minScore,
+        shown: rankedRows.some((r) => r.candidate.id === c.id),
+      }))
+    );
+  }, [datas, candidates, rankedRows, minScore]);
+
   const detailCandidate = candidates.find((c) => c.id === detailForId) ?? null;
   const detailInterview = detailCandidate ? interviewScores[detailCandidate.id] ?? null : null;
   const detailTotal = detailCandidate ? totalOf(detailCandidate) : null;
@@ -666,17 +742,25 @@ export default function InterviewEvaluationPage() {
   /* ---------------- status ---------------- */
   async function changeStatus(candidate: Candidate, status: SelectionStatus) {
     setStatusOpenFor(null);
-    const ok = await saveEvaluation(candidate.id, {
+    setLocalStatuses((prev) => ({ ...prev, [candidate.id]: status }));
+    // keeps the chosen status on screen (and saves it to Supabase when that table is available)
+    await saveEvaluation(candidate.id, {
       candidate_name: candidate.name,
       job_title: candidate.role,
       status,
       mail_sent: false,
     });
-    if (!ok) setToast("Status shown locally but not saved. Check the Supabase connection.");
 
-    // send the chosen value and the candidate's email to n8n
+    // send the login user's uuid + email, the chosen status and the candidate to n8n
     try {
-      const params = new URLSearchParams({ status, email: candidate.email ?? "" });
+      const params = new URLSearchParams({
+        uuid: authInfo?.uuid ?? "",
+        email: authInfo?.email ?? "",
+        StatusForShortListed: status,
+        candidateEmail: candidate.email ?? "",
+        candidateName: candidate.name ?? "",
+      });
+      console.log("[status webhook] sending:", `${STATUS_WEBHOOK_URL}?${params.toString()}`);
       const res = await fetch(`${STATUS_WEBHOOK_URL}?${params.toString()}`, { method: "GET" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch {
@@ -688,25 +772,19 @@ export default function InterviewEvaluationPage() {
   async function sendConfirmationMail(candidate: Candidate) {
     setSendingMail(candidate.id);
 
-    const payload = {
-      rowId: candidate.id,
-      name: candidate.name,
-      email: candidate.email,
-      jobTitle: candidate.role,
-      cvScore: candidate.cvScore,
-      interviewScore: interviewScores[candidate.id] ?? null,
-      interviewBreakdown: evals[candidate.id]?.breakdown ?? null,
-      totalScore: totalOf(candidate),
-      status: allStatuses[candidate.id] ?? "recommended",
-      feedback: feedbacks[candidate.id] ?? "",
-    };
+    // login user's uuid + email, the status shown in the dropdown, and who the mail is for
+    const params = new URLSearchParams({
+      uuid: authInfo?.uuid ?? "",
+      email: authInfo?.email ?? "",
+      StatusForShortListed: allStatuses[candidate.id] ?? "pending",
+      candidateEmail: candidate.email ?? "",
+      candidateName: candidate.name ?? "",
+      jobTitle: candidate.role ?? "",
+    });
 
     try {
-      const res = await fetch(CONFIRMATION_MAIL_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      console.log("[confirmation mail] sending:", `${CONFIRMATION_MAIL_URL}?${params.toString()}`);
+      const res = await fetch(`${CONFIRMATION_MAIL_URL}?${params.toString()}`, { method: "GET" });
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
@@ -747,24 +825,34 @@ export default function InterviewEvaluationPage() {
     <NavAndSidebar user={user} sidebarHeight="h-screen">
       {/* search box + "+" column filters; also loads and filters the data */}
       <div className="mb-4">
-        <TableComponent
-          title="Candidates"
-          headerOnly
-          defaultFilters={[
-            {
-              column: "Job Title",
-              value: ["Ai Automation Engineer", "AI Agent Specialist", "Senior Officer", "AI Engineer"],
-            },
-          ]}
-          cols={[]}
-          baseUrl={CANDIDATE_DATA_URL}
-          userId="gh"
-          onData={setDatas}
-          debug={false}
-          dataBaseId="candidate"
-        >
-          <></>
-        </TableComponent>
+        {authInfo ? (
+          <TableComponent
+            title="Candidates"
+            headerOnly
+            defaultFilters={[
+              {
+                column: "Job Title",
+                value: ["Ai Automation Engineer", "AI Agent Specialist", "Senior Officer", "AI Engineer"],
+              },
+            ]}
+            cols={[]}
+            baseUrl={CANDIDATE_DATA_URL}
+            userId={authInfo.uuid}
+            extraParams={{ uuid: authInfo.uuid, email: authInfo.email }}
+            noCache
+            onData={setDatas}
+            debug={false}
+            dataBaseId="candidate"
+          >
+            <></>
+          </TableComponent>
+        ) : (
+          authChecked && (
+            <p className="text-sm text-red-600">
+              You are not logged in. <Link href="/pages/login" className="underline">Sign in</Link> to load candidates.
+            </p>
+          )
+        )}
       </div>
 
       <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
@@ -848,6 +936,20 @@ export default function InterviewEvaluationPage() {
   }
 `}</style>
         <div className="relative mt-4">
+          {(hiddenInfo.noName > 0 || hiddenInfo.lowScore.length > 0) && (
+            <p className="mb-2 text-xs text-slate-500">
+              Showing {rankedRows.length} of {hiddenInfo.rawRows} rows from n8n.
+              {hiddenInfo.lowScore.length > 0 && (
+                <>
+                  {" "}Hidden by the score box (CV score below {minScore}):{" "}
+                  {hiddenInfo.lowScore.map((c) => `${c.name} (${c.cvScore})`).join(", ")}.
+                </>
+              )}
+              {hiddenInfo.noName > 0 && (
+                <> {hiddenInfo.noName} row{hiddenInfo.noName > 1 ? "s" : ""} skipped because the name is empty.</>
+              )}
+            </p>
+          )}
           <div
             ref={mainScrollRef}
             onScroll={handleMainScroll}
@@ -1031,11 +1133,18 @@ export default function InterviewEvaluationPage() {
                           <div className="relative">
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={(e) => {
+                                const r = e.currentTarget.getBoundingClientRect();
+                                const MENU_H = 180;
+                                const openUp = r.bottom + MENU_H > window.innerHeight && r.top > MENU_H;
+                                setStatusMenuPos({
+                                  top: openUp ? r.top - 8 - MENU_H + 16 : r.bottom + 8,
+                                  left: r.left,
+                                });
                                 setStatusOpenFor((open) =>
                                   open === candidate.id ? null : candidate.id
-                                )
-                              }
+                                );
+                              }}
                               className={[
                                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
                                 chosen === "pending"
@@ -1066,11 +1175,14 @@ export default function InterviewEvaluationPage() {
                             {statusOpenFor === candidate.id ? (
                               <>
                                 <div
-                                  className="fixed inset-0 z-10"
+                                  className="fixed inset-0 z-40"
                                   onClick={() => setStatusOpenFor(null)}
                                   aria-hidden="true"
                                 />
-                                <div className="absolute left-0 z-20 mt-2 w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+                                <div
+                                  className="fixed z-50 w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+                                  style={{ top: statusMenuPos?.top ?? 0, left: statusMenuPos?.left ?? 0 }}
+                                >
                                   {STATUS_OPTIONS.map((option) => (
                                     <button
                                       key={option.value}
@@ -1116,6 +1228,28 @@ export default function InterviewEvaluationPage() {
 
                         {/* ---- Send confirmation mail ---- */}
                         <td className="px-3 py-4 align-middle">
+                          <div className="group/gear flex items-center gap-2">
+                          {/* gear: opens Settings on the email template this button uses */}
+                          <Link
+                            href={`/pages/setting?tab=user&focus=${
+                              chosen === "hired"
+                                ? "templateHired"
+                                : chosen === "not_selected" ||
+                                    chosen === "pending" ||
+                                    (!chosen && recommendation.verdict === "Do Not Hire")
+                                  ? "templateNotSelected"
+                                  : "templateSelected"
+                            }`}
+                            aria-label="Edit this email template in Settings"
+                            title="Edit this email template in Settings"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-indigo-600 focus-visible:opacity-100 group-hover/gear:opacity-100"
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+                              strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                              <circle cx="12" cy="12" r="3" />
+                              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                            </svg>
+                          </Link>
                           <button
                             type="button"
                             onClick={() => sendConfirmationMail(candidate)}
@@ -1160,6 +1294,7 @@ export default function InterviewEvaluationPage() {
                                           ? "Send Selection Mail"
                                           : "Send Rejection Mail"}
                           </button>
+                          </div>
                         </td>
                       </tr>
                     );

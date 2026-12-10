@@ -5,12 +5,17 @@ import TableComponent, { type TableData } from "@/app/components/TableComponent"
 import { useUser } from "@/app/contexts/UserContext";
 import { useLanguage } from "@/app/contexts/LanguageContext";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
+import { supabase } from "@/app/lib/supabaseClient";
+import Link from "next/link";
 
-const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/candidate-data";
+// Called with ?uuid=<supabase user id>&email=<login email>; its reply fills the table.
+const CANDIDATE_DATA_URL = "https://n8naurora.duckdns.org/webhook/cv-bank-and-ranking";
 
-// Fired when the Reject button of a row is clicked.
-// TODO: replace with the real n8n webhook URL for the rejection notification.
-const REJECT_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook/rejection-email";
+// Fired (GET) when a Send Rejection Email button is clicked:
+//   ?uuid=<login user id>&email=<login email>&candidateName=<name>&candidateEmail=<candidate email>
+// The test URL only works while the n8n node is listening ("Listen for test event").
+// const REJECT_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook-test/cv-bank-and-ranking-rejection-email";
+const REJECT_WEBHOOK_URL = "https://n8naurora.duckdns.org/webhook/cv-bank-and-ranking-rejection-email"; // production
 // also told about every rejection, so the candidate's status can be updated
 const STATUS_UPDATE_URL = "https://n8naurora.duckdns.org/webhook/statusUpdate";
 // const STATUS_UPDATE_URL = "https://n8naurora.duckdns.org/webhook-test/statusUpdate";
@@ -518,6 +523,25 @@ export default function CandidateScoring() {
   const { t } = useLanguage();
   const [datas, setDatas] = useState<TableData | null>(null);
 
+  // logged-in Supabase user: its uuid + email are sent to the webhooks
+  const [authInfo, setAuthInfo] = useState<{ uuid: string; email: string } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (active && data.user) {
+          setAuthInfo({ uuid: data.user.id, email: data.user.email ?? "" });
+        }
+      }
+      if (active) setAuthChecked(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // expand/collapse state, keyed as "rowIndex:columnKey"
   const [expandedCells, setExpandedCells] = useState<Set<string>>(new Set());
 
@@ -774,11 +798,17 @@ export default function CandidateScoring() {
       .catch((e) => console.error("Status update webhook failed:", e));
 
     try {
-      const response = await fetch(REJECT_WEBHOOK_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      if (!authInfo) throw new Error("Not logged in");
+      const rejectParams = new URLSearchParams({
+        uuid: authInfo.uuid,
+        email: authInfo.email,
+        candidateName: payload.fullName ?? "",
+        candidateEmail: payload.email ?? "",
       });
+      if (payload.jobTitle) rejectParams.set("jobTitle", payload.jobTitle);
+      if (payload.message) rejectParams.set("message", payload.message);
+      console.log("[rejection email] sending:", `${REJECT_WEBHOOK_URL}?${rejectParams.toString()}`);
+      const response = await fetch(`${REJECT_WEBHOOK_URL}?${rejectParams.toString()}`, { method: "GET" });
 
       if (!response.ok) {
         throw new Error("Webhook responded with status " + response.status);
@@ -951,18 +981,27 @@ export default function CandidateScoring() {
 
       {/* Data loader only. TableComponent still fetches the data and hands it to onData,
           but its own header (title + search box) and scroll area are hidden. */}
+      {authChecked && !authInfo && (
+        <p className="mb-3 text-sm text-red-600">
+          You are not logged in. <Link href="/pages/login" className="underline">Sign in</Link> to load candidates.
+        </p>
+      )}
       <div className="hidden" aria-hidden="true">
+        {authInfo && (
         <TableComponent
           title="Candidate Scoring"
           cols={[]}                       // empty = return every column
           baseUrl={CANDIDATE_DATA_URL}
-          userId="gh"
+          userId={authInfo.uuid}
+          extraParams={{ uuid: authInfo.uuid, email: authInfo.email }}
+          noCache
           onData={setDatas}
           debug={false}
           dataBaseId="candidate"
         >
           <></>
         </TableComponent>
+        )}
       </div>
 
       {/* ===== Table: starts directly with the column headers ===== */}
@@ -1329,6 +1368,20 @@ export default function CandidateScoring() {
 
                     {/* COLUMN: REJECTION NOTIFICATION (reject button -> n8n webhook) */}
                     <td className="py-4 px-5 align-top">
+                      <div className="group/gear flex items-center gap-2">
+                      {/* gear (on hover): opens Settings on the Not Selected email template */}
+                      <Link
+                        href="/pages/setting?tab=user&focus=templateNotSelected"
+                        aria-label="Edit the Not Selected email template in Settings"
+                        title="Edit the Not Selected email template in Settings"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-indigo-600 focus-visible:opacity-100 group-hover/gear:opacity-100"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+                            strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                            <circle cx="12" cy="12" r="3" />
+                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                          </svg>
+                      </Link>
                       <button
                         type="button"
                         onClick={() => rejectCandidate(i)}
@@ -1349,6 +1402,7 @@ export default function CandidateScoring() {
                               ? t("Retry")
                               : t("Send Rejection Email")}
                       </button>
+                      </div>
                     </td>
                   </tr>
                 );

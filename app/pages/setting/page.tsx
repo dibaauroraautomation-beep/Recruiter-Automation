@@ -6,8 +6,9 @@ import { useUser } from "@/app/contexts/UserContext";
 import { useLanguage } from "@/app/contexts/LanguageContext";
 import { FaCheckCircle, FaBuilding, FaUser } from "react-icons/fa";
 import { DEFAULT_ATTACHMENT_ROWS } from "@/app/lib/attachmentDefaults";
+import { supabase } from "@/app/lib/supabaseClient";
 
-// Saved in this browser only (no backend yet).
+// Saved in Supabase (table user_settings, per logged-in user); localStorage is a fast fallback.
 const STORAGE_KEY = "settingsProfile";
 
 type Profile = {
@@ -31,7 +32,74 @@ type Profile = {
   userEmail: string;
   userPhone: string;
   attachments: string; // custom text, one entry per line
+  // email templates (placeholders like {{candidate_name}} are filled in when the mail is sent)
+  templateSelected: string;
+  templateNotSelected: string;
+  templateHired: string;
+  templateInvitation: string;
 };
+
+const DEFAULT_TEMPLATE_SELECTED = [
+  "Subject: Next steps for your application - {{job_title}}",
+  "",
+  "Dear {{candidate_name}},",
+  "",
+  "Thank you for your interest in the {{job_title}} position at {{company_name}}. We are pleased to let you know that you have been selected to move forward in our hiring process.",
+  "",
+  "Our team will contact you shortly to arrange the next steps. If you have any questions in the meantime, simply reply to this email.",
+  "",
+  "Kind regards,",
+  "{{sender_name}}",
+  "{{sender_title}}, {{company_name}}",
+].join("\n");
+
+const DEFAULT_TEMPLATE_NOT_SELECTED = [
+  "Subject: Your application for {{job_title}}",
+  "",
+  "Dear {{candidate_name}},",
+  "",
+  "Thank you for taking the time to apply for the {{job_title}} position at {{company_name}} and for the effort you put into the process.",
+  "",
+  "After careful consideration, we have decided not to move forward with your application at this time. This was not an easy decision, and we encourage you to apply again for future openings that match your skills.",
+  "",
+  "We wish you every success in your career.",
+  "",
+  "Kind regards,",
+  "{{sender_name}}",
+  "{{sender_title}}, {{company_name}}",
+].join("\n");
+
+const DEFAULT_TEMPLATE_INVITATION = [
+  "Subject: Interview invitation - {{job_title}} at {{company_name}}",
+  "",
+  "Dear {{candidate_name}},",
+  "",
+  "Thank you for applying for the {{job_title}} position at {{company_name}}. We were impressed by your profile and would like to invite you to an interview.",
+  "",
+  "Please reply to this email with the days and times that suit you best over the next week, and we will confirm a slot with you.",
+  "",
+  "We look forward to meeting you.",
+  "",
+  "Kind regards,",
+  "{{sender_name}}",
+  "{{sender_title}}, {{company_name}}",
+].join("\n");
+
+const DEFAULT_TEMPLATE_HIRED = [
+  "Subject: Offer of employment - {{job_title}} at {{company_name}}",
+  "",
+  "Dear {{candidate_name}},",
+  "",
+  "Congratulations! We are delighted to offer you the position of {{job_title}} at {{company_name}}.",
+  "",
+  "We will send you the offer letter and the list of documents we need from you shortly. Please reply to this email to confirm that you would like to proceed.",
+  "",
+  "We look forward to welcoming you to the team.",
+  "",
+  "Kind regards,",
+  "{{sender_name}}",
+  "{{sender_title}}, {{company_name}}",
+].join("\n");
 
 const EMPTY_PROFILE: Profile = {
   companyName: "",
@@ -52,6 +120,10 @@ const EMPTY_PROFILE: Profile = {
   userEmail: "",
   userPhone: "",
   attachments: DEFAULT_ATTACHMENT_ROWS.join("\n"), // starting rows, can be edited or removed
+  templateSelected: DEFAULT_TEMPLATE_SELECTED,
+  templateNotSelected: DEFAULT_TEMPLATE_NOT_SELECTED,
+  templateHired: DEFAULT_TEMPLATE_HIRED,
+  templateInvitation: DEFAULT_TEMPLATE_INVITATION,
 };
 
 // Fields that must be filled before saving
@@ -74,6 +146,12 @@ const COPY = {
     userTitle: "Your Information",
     userSubtitle: "The person managing this account.",
     attachments: "Attachments",
+    templatesTitle: "Email Templates",
+    templatesHint: "Used for the Confirmation Mail and the Interview Invitation. You can use {{candidate_name}}, {{job_title}}, {{company_name}}, {{sender_name}} and {{sender_title}}; they are filled in when the mail is sent. The first line (Subject: ...) is the subject.",
+    templateSelected: "Selected",
+    templateNotSelected: "Not Selected",
+    templateHired: "To Be Hired",
+    templateInvitation: "Interview Invitation",
     rowPlaceholder: "Type your own text...",
     addRow: "Add row",
     removeRow: "Remove row",
@@ -112,6 +190,12 @@ const COPY = {
     userTitle: "Ihre Angaben",
     userSubtitle: "Die Person, die dieses Konto verwaltet.",
     attachments: "Anhänge",
+    templatesTitle: "E-Mail-Vorlagen",
+    templatesHint: "Wird für die Bestätigungs-E-Mail und die Interview-Einladung verwendet. Verfügbar: {{candidate_name}}, {{job_title}}, {{company_name}}, {{sender_name}} und {{sender_title}}; sie werden beim Versand ersetzt. Die erste Zeile (Subject: ...) ist der Betreff.",
+    templateSelected: "Ausgewählt",
+    templateNotSelected: "Nicht ausgewählt",
+    templateHired: "Einzustellen",
+    templateInvitation: "Einladung zum Vorstellungsgespräch",
     rowPlaceholder: "Eigenen Text eingeben...",
     addRow: "Zeile hinzufügen",
     removeRow: "Zeile entfernen",
@@ -162,6 +246,8 @@ export default function Settings() {
   const [loaded, setLoaded] = useState(false);
   const [tried, setTried] = useState(false); // errors only show after Save is pressed
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const nameApplied = useRef(false);
   // the Attachments field is saved as one text; every line is one row
   const attachmentRows = form.attachments === "" ? [""] : form.attachments.split("\n");
@@ -171,13 +257,16 @@ export default function Settings() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("tab") === "user") setTab("user");
-    if (params.get("focus") === "attachments") {
+    const focus = params.get("focus") ?? "";
+    if (focus === "attachments" || focus.startsWith("template")) {
       setTab("user");
       // wait one tick so the tab is on screen before scrolling / focusing
       const timer = setTimeout(() => {
-        const box = document.getElementById("attachments-field");
+        const box = document.getElementById(
+          focus === "attachments" ? "attachments-field" : `field-${focus}`
+        );
         box?.scrollIntoView({ behavior: "smooth", block: "center" });
-        box?.querySelector("input")?.focus();
+        (box?.querySelector("input, textarea") as HTMLElement | null)?.focus();
       }, 150);
       return () => clearTimeout(timer);
     }
@@ -185,14 +274,28 @@ export default function Settings() {
 
   // load what was saved before
   useEffect(() => {
+  (async () => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) setForm({ ...EMPTY_PROFILE, ...JSON.parse(raw) });
-    } catch {
-      // ignore a broken saved value
+    } catch {}
+
+    if (supabase) {
+      const { data: { user: authUser } } = await supabase.auth.getUser();
+      if (authUser) {
+        const { data, error } = await supabase
+          .from("user_settings")
+          .select("profile")
+          .eq("user_id", authUser.id)
+          .maybeSingle();
+        if (!error && data?.profile) {
+          setForm({ ...EMPTY_PROFILE, ...data.profile });
+        }
+      }
     }
     setLoaded(true);
-  }, []);
+  })();
+}, []);
 
   // show the saved name in the top bar too
   useEffect(() => {
@@ -221,9 +324,10 @@ export default function Settings() {
 
   const hasErrors = (Object.keys(EMPTY_PROFILE) as (keyof Profile)[]).some((k) => errorFor(k));
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setTried(true);
+    setSaveError("");
     if (hasErrors) {
       // jump to the first tab that still has a problem
       setTab(COMPANY_FIELDS.some((k) => errorFor(k)) ? "company" : "user");
@@ -234,6 +338,31 @@ export default function Settings() {
     } catch {
       // storage can be blocked; the page still works for this session
     }
+
+    if (!supabase) {
+      setSaveError("Supabase is not configured.");
+      return;
+    }
+    setSaving(true);
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    if (!authUser) {
+      setSaving(false);
+      setSaveError("You are not logged in. Please sign in again.");
+      return;
+    }
+    const { error } = await supabase
+      .from("user_settings")
+      .upsert(
+        { user_id: authUser.id, profile: form, updated_at: new Date().toISOString() },
+        { onConflict: "user_id" }
+      );
+    setSaving(false);
+    if (error) {
+      console.error("Settings save failed:", error);
+      setSaveError(error.message);
+      return;
+    }
+
     if (user.name !== form.fullName.trim()) setUser({ ...user, name: form.fullName.trim() });
     setSavedAt(Date.now());
   };
@@ -428,6 +557,30 @@ export default function Settings() {
                         </button>
                       </div>
                     </div>
+
+                    {/* EMAIL TEMPLATES: one box per final status */}
+                    <div className="sm:col-span-2 border-t border-slate-200 pt-5">
+                      <h3 className="text-base font-bold text-slate-800">{c.templatesTitle}</h3>
+                      <p className="mt-1 text-xs text-slate-400">{c.templatesHint}</p>
+                    </div>
+                    {(
+                      [
+                        ["templateSelected", c.templateSelected],
+                        ["templateNotSelected", c.templateNotSelected],
+                        ["templateHired", c.templateHired],
+                        ["templateInvitation", c.templateInvitation],
+                      ] as [keyof Profile, string][]
+                    ).map(([key, label]) => (
+                      <div key={key} id={`field-${key}`} className="sm:col-span-2">
+                        <label className="block text-sm font-semibold text-slate-700 mb-1.5">{label}</label>
+                        <textarea
+                          value={form[key]}
+                          onChange={(e) => update(key, e.target.value)}
+                          rows={10}
+                          className={`${inputBase} ${inputOk} font-mono text-[13px] leading-relaxed`}
+                        />
+                      </div>
+                    ))}
                   </div>
                 </Card>
 
@@ -439,10 +592,12 @@ export default function Settings() {
         <div className="flex flex-wrap items-center gap-4">
           <button
             type="submit"
-            className="px-8 py-3 text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-blue-600 rounded-xl hover:from-indigo-700 hover:to-blue-700 transition shadow-sm"
+            disabled={saving}
+            className="px-8 py-3 text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-blue-600 rounded-xl hover:from-indigo-700 hover:to-blue-700 transition shadow-sm disabled:opacity-60"
           >
-            {c.save}
+            {saving ? "Saving..." : c.save}
           </button>
+          {saveError && <p className="text-sm text-red-600">{saveError}</p>}
           {tried && hasErrors && <p className="text-sm text-red-600">{c.fixErrors}</p>}
           {savedAt && !hasErrors && (
             <p className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600">

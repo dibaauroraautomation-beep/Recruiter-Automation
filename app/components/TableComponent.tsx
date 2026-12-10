@@ -18,10 +18,14 @@ const fetchDataFromTable = async (
   baseUrl: string = "https://n8naurora.duckdns.org/webhook/dataFetch",
   // baseUrl: string = "https://n8naurora.duckdns.org/webhook-test/dataFetch",
   dataBaseId: string = "",
+  extraParams: Record<string, string> = {},
 ): Promise<string> => {
   console.log("geting datas:", userId);
 
-  const targetUrl = `${baseUrl}?userId=${userId}&dataBaseId=${dataBaseId}`;
+  const extra = Object.entries(extraParams)
+    .map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("");
+  const targetUrl = `${baseUrl}?userId=${userId}&dataBaseId=${dataBaseId}${extra}`;
 
   const response = await fetch(targetUrl, { method: "GET" });
   if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
@@ -474,8 +478,9 @@ async function TableComponentScapDatabackEndModify(
   userId: string = "",
   baseUrl: string = "",
   dataBaseId: string = "",
+  extraParams: Record<string, string> = {},
 ): Promise<ScapColumnData> {
-  const text = await fetchDataFromTable(userId, baseUrl,dataBaseId);
+  const text = await fetchDataFromTable(userId, baseUrl, dataBaseId, extraParams);
   const columnData = TableComponentScapData(text);
 
   if (cols.length === 0) return columnData;
@@ -569,8 +574,8 @@ async function TableComponentScapDatabackEndModify(
 
 // How a chip filters its column. It is picked from the column's stored data:
 //   number -> every value is numeric          => "is at least" (>=) [number input]
-//   select -> few repeating values (<= 8)      => "is any of"       [checkbox list]
-//   text   -> anything else                    => "contains"        [text input]
+//   select -> short values, <= 30 distinct     => "is any of"       [checkbox list]
+//   text   -> long free text / many values     => "contains"        [text input]
 type ColumnKind = "number" | "select" | "text";
 
 type FilterChip = {
@@ -626,8 +631,12 @@ function detectColumnKind(values: string[] = []): ColumnKind {
   const present = values.filter((v) => !isMissing(v)).map((v) => String(v).trim());
   if (present.length === 0) return "text";
   if (present.every((v) => !Number.isNaN(Number(v)))) return "number";
+  // Short values with a manageable number of distinct options become a checkbox chip
+  // ("is any of"), even when no value repeats (e.g. a table with only one or two rows).
+  // Long free text (summaries, strengths, ...) stays a text box.
   const unique = new Set(present);
-  if (unique.size <= 8 && unique.size < present.length) return "select";
+  const allShort = present.every((v) => v.length <= 40);
+  if (unique.size <= 30 && allShort) return "select";
   return "text";
 }
 
@@ -952,6 +961,8 @@ export default function TableComponent({
   headerOnly = false,
   filterColumns,
   defaultFilters,
+  extraParams,
+  noCache = false,
 }: {
   children?: ReactNode | ((data: ScapColumnData | null) => ReactNode);
   title: ReactNode;
@@ -969,6 +980,10 @@ export default function TableComponent({
   // Chips added once when the data first arrives, e.g.
   // defaultFilters={[{ column: "formtitle", value: "AI Engineer" }]}
   defaultFilters?: DefaultFilter[];
+  // Extra query-string params sent with the request, e.g. { uuid, email }
+  extraParams?: Record<string, string>;
+  // true = send the request every time this component mounts (skip the session cache)
+  noCache?: boolean;
 }) {
   const { user } = useUser();
 
@@ -1060,9 +1075,10 @@ export default function TableComponent({
     let cancelled = false;
 
     // Shared across all instances/pages: identical requests are fetched once
-    const cacheKey = `${baseUrl}|${userId}|${dataBaseId}|${colsKey}`;
+    const extraKey = JSON.stringify(extraParams ?? {});
+    const cacheKey = `${baseUrl}|${userId}|${dataBaseId}|${colsKey}|${extraKey}`;
 
-    const cached = tableDataCache.get(cacheKey);
+    const cached = noCache ? undefined : tableDataCache.get(cacheKey);
     if (cached) {
       Promise.resolve().then(() => {
         if (!cancelled) {
@@ -1078,7 +1094,8 @@ export default function TableComponent({
         cols,
         userId,
         baseUrl,
-        dataBaseId
+        dataBaseId,
+        extraParams ?? {}
       ).finally(() => {
         inflightRequests.delete(cacheKey);
       });
@@ -1087,7 +1104,7 @@ export default function TableComponent({
 
     request
       .then((data) => {
-        tableDataCache.set(cacheKey, data);
+        if (!noCache) tableDataCache.set(cacheKey, data);
         if (!cancelled) {
           setError(null);
           setDatas(data);
@@ -1106,7 +1123,7 @@ export default function TableComponent({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colsKey, userId, baseUrl]);
+  }, [colsKey, userId, baseUrl, JSON.stringify(extraParams ?? {})]);
 
   const [applications, setApplications] = useState<any[]>([]);
   const [metrics, setMetrics] = useState({

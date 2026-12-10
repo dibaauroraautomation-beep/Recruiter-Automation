@@ -5,6 +5,11 @@ import TableComponent, { type TableData } from "@/app/components/TableComponent"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/app/contexts/LanguageContext";
 import { useUser } from "@/app/contexts/UserContext";
+import { supabase } from "@/app/lib/supabaseClient";
+import Link from "next/link";
+
+// Called with ?uuid=<supabase user id>&email=<login email>; its reply fills the table.
+const SHORTLISTED_DATA_URL = "https://n8naurora.duckdns.org/webhook/shortlisted-candidates";
 
 type ExperienceEntry = {
   role: string;
@@ -63,37 +68,36 @@ function ClampedText({ text }: { text: string }) {
   );
 }
 
-const sendCandidateAction = (
-  action: string,
-  candidateId: number,
-  candidateName: string = "",
-  userId: string = "",
-  email: string = "",
-  // baseUrl: string = "https://n8naurora.duckdns.org/webhook-test/SendAnEmail",
-  baseUrl: string = "https://n8naurora.duckdns.org/webhook/SendAnEmail",
+// Called (GET) when Send Invitation is clicked:
+//   ?uuid=<login user id>&email=<login email>&candidateName=<name>&candidateEmail=<candidate email>
+// The test URL only works while the n8n node is listening ("Listen for test event").
+// const INVITATION_URL = "https://n8naurora.duckdns.org/webhook-test/shortlistedCandidatesInterviewInvitation";
+const INVITATION_URL = "https://n8naurora.duckdns.org/webhook/shortlistedCandidatesInterviewInvitation"; // production
+
+const sendInvitation = (
+  uuid: string,
+  userEmail: string,
+  candidateName: string,
+  candidateEmail: string,
 ): Promise<{ ok: boolean; message: string }> => {
-  const targetUrl =
-    `${baseUrl}?action=${encodeURIComponent(action)}` +
-    `&id=${candidateId}` +
-    `&name=${encodeURIComponent(candidateName)}` +
-    `&userId=${encodeURIComponent(userId)}` +
-    `&email=${encodeURIComponent(email)}`;
+  const params = new URLSearchParams({
+    uuid,
+    email: userEmail,
+    candidateName,
+    candidateEmail,
+  });
+  const targetUrl = `${INVITATION_URL}?${params.toString()}`;
+  console.log("[invitation] sending:", targetUrl);
 
   return fetch(targetUrl, { method: "GET" })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
       return response.text();
     })
-    .then(() => {
-      console.log(`"${action}" sent for`, candidateName, candidateId);
-      return { ok: true, message: `${action} sent to ${candidateName || "candidate"}` };
-    })
+    .then(() => ({ ok: true, message: `Invitation sent to ${candidateName || "candidate"}` }))
     .catch((error) => {
       console.error("Fetch failed:", error);
-      return {
-        ok: false,
-        message: `Failed to send "${action}" to ${candidateName || "candidate"}`,
-      };
+      return { ok: false, message: `Failed to send the invitation to ${candidateName || "candidate"}` };
     });
 };
 
@@ -147,6 +151,25 @@ export default function Dashboard() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [expandedIds, setExpandedIds] = useState<number[]>([]);
   const [datas, setDatas] = useState<TableData | null>(null);
+
+  // logged-in Supabase user: its uuid + email are sent to the webhook
+  const [authInfo, setAuthInfo] = useState<{ uuid: string; email: string } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (active && data.user) {
+          setAuthInfo({ uuid: data.user.id, email: data.user.email ?? "" });
+        }
+      }
+      if (active) setAuthChecked(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const candidates: Candidate[] = useMemo(() => {
     if (!datas) return [];
@@ -476,6 +499,25 @@ export default function Dashboard() {
   const [pendingActions, setPendingActions] = useState<
     Map<number, "Send Invitation" | "Decline">
   >(new Map());
+  // button state per candidate (keyed by email): sent = green "Invitation Sent", failed = red "Retry"
+  const [inviteState, setInviteState] = useState<Record<string, "sent" | "failed">>({});
+  const inviteKey = (c: Candidate) => c.email || String(c.id);
+  const sentStorageKey = authInfo ? `invitationsSent:${authInfo.uuid}` : "";
+
+  // remember which invitations were already sent (this browser)
+  useEffect(() => {
+    if (!sentStorageKey) return;
+    try {
+      const saved: string[] = JSON.parse(localStorage.getItem(sentStorageKey) ?? "[]");
+      setInviteState((prev) => {
+        const next = { ...prev };
+        for (const k of saved) if (!next[k]) next[k] = "sent";
+        return next;
+      });
+    } catch {
+      // ignore a broken saved value
+    }
+  }, [sentStorageKey]);
 
   useEffect(() => {
     if (!toast) return;
@@ -496,13 +538,23 @@ export default function Dashboard() {
     setPendingActions((prev) => new Map(prev).set(candidate.id, action));
     setToast({ type: "info", message: `Sending "${action}" for ${candidate.name}...` });
 
-    return sendCandidateAction(
-      action,
-      candidate.id,
+    return sendInvitation(
+      authInfo?.uuid ?? "",
+      authInfo?.email ?? "",
       candidate.name,
-      user.id,
       candidate.email,
     ).then((result) => {
+      setInviteState((prev) => ({ ...prev, [inviteKey(candidate)]: result.ok ? "sent" : "failed" }));
+      if (result.ok && sentStorageKey) {
+        try {
+          const saved: string[] = JSON.parse(localStorage.getItem(sentStorageKey) ?? "[]");
+          if (!saved.includes(inviteKey(candidate))) {
+            localStorage.setItem(sentStorageKey, JSON.stringify([...saved, inviteKey(candidate)]));
+          }
+        } catch {
+          // storage can be blocked
+        }
+      }
       setPendingActions((prev) => {
         const next = new Map(prev);
         next.delete(candidate.id);
@@ -572,6 +624,7 @@ export default function Dashboard() {
           user.WebHook_Url["Dashboard"],
         ]}
       >
+        {authInfo ? (
         <TableComponent
         
           title={<></>}
@@ -620,9 +673,10 @@ export default function Dashboard() {
             { label: "Experience", aliases: ["experience"] },
             { label: "Interview Invitation", aliases: ["InterviewInvitation"] },
           ]}
-          baseUrl="https://n8naurora.duckdns.org/webhook/dataFetch"
-          // baseUrl="https://n8naurora.duckdns.org/webhook-test/dataFetch"
-          userId="gh"
+          baseUrl={SHORTLISTED_DATA_URL}
+          userId={authInfo.uuid}
+          extraParams={{ uuid: authInfo.uuid, email: authInfo.email }}
+          noCache
           onData={setDatas}
           debug={false}
           dataBaseId="candidate"
@@ -805,17 +859,44 @@ export default function Dashboard() {
                     />
                   </td>
                   <td className="py-4 px-5">
-                    <div className="flex items-center gap-2">
+                    <div className="group/gear flex items-center gap-2">
+                      {/* gear: opens Settings on the Interview Invitation template */}
+                      <Link
+                        href="/pages/setting?tab=user&focus=templateInvitation"
+                        aria-label="Edit the interview invitation template in Settings"
+                        title="Edit the interview invitation template in Settings"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-indigo-600 focus-visible:opacity-100 group-hover/gear:opacity-100"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+                              strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                              <circle cx="12" cy="12" r="3" />
+                              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                            </svg>
+                      </Link>
                       <button
                         onClick={() => runAction("Send Invitation", candidate)}
                         // row buttons are off while any checkbox is ticked: use the bulk bar instead
-                        disabled={pendingActions.has(candidate.id) || selectedIds.length > 0}
+                        disabled={
+                          pendingActions.has(candidate.id) ||
+                          selectedIds.length > 0 ||
+                          inviteState[inviteKey(candidate)] === "sent"
+                        }
                         title={selectedIds.length > 0 ? "Use the Send Invitation button above for selected candidates" : undefined}
-                        className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 transition shadow-sm whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        className={`px-4 py-1.5 text-xs font-semibold text-white rounded-md transition shadow-sm whitespace-nowrap disabled:cursor-not-allowed ${
+                          inviteState[inviteKey(candidate)] === "sent"
+                            ? "bg-emerald-600 disabled:opacity-100"
+                            : inviteState[inviteKey(candidate)] === "failed"
+                              ? "bg-rose-600 hover:bg-rose-700 disabled:opacity-50"
+                              : "bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+                        }`}
                       >
                         {pendingActions.get(candidate.id) === "Send Invitation"
                           ? "Sending..."
-                          : "Send Invitation"}
+                          : inviteState[inviteKey(candidate)] === "sent"
+                            ? "Invitation Sent ✓"
+                            : inviteState[inviteKey(candidate)] === "failed"
+                              ? "Failed - Retry"
+                              : "Send Invitation"}
                       </button>
                     </div>
                   </td>
@@ -1054,6 +1135,13 @@ export default function Dashboard() {
             </table>
           </>
         </TableComponent>
+        ) : (
+          authChecked && (
+            <p className="text-sm text-red-600">
+              You are not logged in. <Link href="/pages/login" className="underline">Sign in</Link> to load shortlisted candidates.
+            </p>
+          )
+        )}
       </NavAndSidebar>
     </div>
   );
